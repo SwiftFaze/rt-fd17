@@ -284,7 +284,10 @@ void Panel::refresh()
     if (patch != shown)
     {
         if (patch.number != shown.number)
+        {
             repaint (contentLeft, 0, 420, headHeight);
+            field.pick (-1); // the wire that was picked is gone
+        }
         shown = patch;
         shownIsFavourite = processor.library.isFavourite (shown);
     }

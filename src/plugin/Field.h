@@ -46,7 +46,7 @@ private:
     Processor& processor;
     Patch drawn; // what's on screen: a roll shows when it lands
     float grow = 1.0f;
-    int pickedWire = 0;
+    int pickedWire = -1;
     Grab hovered, held;
     juce::Point<float> heldFrom;
     Wire heldWire; // as it was when picked up

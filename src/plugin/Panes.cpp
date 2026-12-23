@@ -267,6 +267,7 @@ WirePane::WirePane (Processor& p, Field& f)
                          [] (Wire& w, double v) { w.stretch = (float) v; }, [] (const Wire& w) { return stretchText (w.stretch); })),
       remove (Icon::Cross, "Remove this wire (Delete)")
 {
+    setInterceptsMouseClicks (false, true); // the section's dice and lock sit in its corner
     pitch.setTooltip ("Added to the node's pitch");
     chance.setTooltip ("How often a hit plays");
     stretch.setTooltip ("Against the length in NOTES");

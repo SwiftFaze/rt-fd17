@@ -5,7 +5,7 @@ namespace fd17
 
 namespace
 {
-constexpr int obiWidth = 92, pad = 16, gap = 8;
+constexpr int obiWidth = 92, chevronHeight = 72, pad = 16, gap = 8;
 constexpr int buttonSize = 28, smallButton = 20;
 constexpr int headHeight = 56;
 constexpr int contentLeft = obiWidth + pad, contentWidth = Panel::width - contentLeft - pad;
@@ -25,6 +25,170 @@ struct Shelves
 
 // Right of the shelf's name, with a margin all round.
 juce::Rectangle<int> inside (juce::Rectangle<int> shelf) { return shelf.withTrimmedLeft (railLabelWidth).withTrimmedRight (8).reduced (0, 10); }
+
+// Faint print grain, so the flat areas don't look like a screen.
+juce::Image makeGrain()
+{
+    juce::Image image (juce::Image::ARGB, 128, 128, true);
+    juce::Random random (11);
+    for (int y = 0; y < 128; ++y)
+        for (int x = 0; x < 128; ++x)
+            image.setPixelAt (x, y, (random.nextBool() ? juce::Colours::white : juce::Colours::black).withAlpha (random.nextFloat() * 0.035f));
+    return image;
+}
+
+// "FD 0427   8 nodes, 3 wires, Dorian"
+juce::String describe (const Patch& p)
+{
+    return catalogueNumber (p.number) + "   " + juce::String (p.nodeCount) + (p.nodeCount == 1 ? " node, " : " nodes, ")
+         + juce::String (p.wireCount) + (p.wireCount == 1 ? " wire, " : " wires, ") + scales[(size_t) p.scale].name;
+}
+}
+
+//==============================================================================
+
+Obi::Obi() : Button ("Random")
+{
+    setTooltip ("A new sound (R)");
+    setWantsKeyboardFocus (false);
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
+void Obi::mouseEnter (const juce::MouseEvent& e)
+{
+    Button::mouseEnter (e);
+    if (onEnter)
+        onEnter();
+}
+
+void Obi::setRoll (double elapsedMs)
+{
+    roll = elapsedMs;
+    repaint();
+}
+
+void Obi::paintButton (juce::Graphics& g, bool over, bool down)
+{
+    const auto& p = paletteOf (*this);
+    g.fillAll (down ? obiInk : p.red);
+    const auto ink = down ? p.red : obiInk;
+
+    const juce::Graphics::ScopedSaveState saved (g);
+    g.addTransform (juce::AffineTransform::rotation (-juce::MathConstants<float>::halfPi).translated (0.0f, (float) getHeight()));
+    const juce::Rectangle<int> along (0, 0, getHeight(), getWidth());
+
+    // RANDOM, a letter at a time: while rolling, each spins until it lands, R first, then
+    // settles with a little bounce across the obi.
+    const auto display = font (Face::Display, 58.0f);
+    g.setFont (display);
+    g.setColour (ink);
+    const juce::String word ("RANDOM");
+    auto x = 24.0f;
+    for (int k = 0; k < word.length(); ++k)
+    {
+        const juce::String letter = juce::String::charToString (word[k]);
+        const auto width = juce::GlyphArrangement::getStringWidth (display, letter);
+        auto shown = letter;
+        auto across = 0.0f;
+        const auto lands = 110.0 + 62.0 * k;
+        if (roll < lands)
+        {
+            shown = juce::String::charToString ((juce::juce_wchar) ('A' + ((int) (roll / 38.0) + k * 11) % 26));
+            across = ((int) (roll / 38.0) + k) % 2 == 0 ? -5.0f : 5.0f;
+        }
+        else if (roll < lands + 140.0)
+        {
+            const auto t = (float) ((roll - lands) / 140.0);
+            across = 9.0f * (1.0f - t) * (1.0f - t) * std::cos (t * juce::MathConstants<float>::pi * 1.5f);
+        }
+        g.drawText (shown, juce::Rectangle<float> (x, across, width + 8.0f, (float) along.getHeight()), juce::Justification::centredLeft, false);
+        x += width;
+    }
+
+    // PRESS R, on an ink tag while the mouse is over.
+    const auto label = labelFont();
+    g.setFont (label);
+    const auto tagWidth = juce::GlyphArrangement::getStringWidth (label, "PRESS R") + 10.0f;
+    const auto tag = juce::Rectangle<float> ((float) along.getRight() - 24.0f - tagWidth + 5.0f, (float) along.getCentreY() - 9.0f, tagWidth, 18.0f);
+    if (over && ! down)
+    {
+        g.setColour (obiInk);
+        g.fillRect (tag);
+    }
+    g.setColour (over || down ? p.red : obiInk);
+    g.drawText ("PRESS R", tag, juce::Justification::centred, false);
+}
+
+constexpr float chevronTile = 22.0f;
+
+Chevrons::Chevrons() : Button ("Switch between dark and light")
+{
+    setTooltip ("Switch to the light theme");
+    setWantsKeyboardFocus (false);
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
+void Chevrons::mouseEnter (const juce::MouseEvent& e)
+{
+    Button::mouseEnter (e);
+    startTimerHz (60);
+}
+
+// Speeds up while the mouse is over, then coasts to a stop.
+void Chevrons::timerCallback()
+{
+    const auto over = isMouseOver() || (crawlWhile && crawlWhile());
+    const auto wanted = over ? 0.9f : 0.0f;
+    speed += (wanted - speed) * 0.12f;
+    offset = std::fmod (offset + speed, chevronTile);
+    repaint();
+    if (! over && speed < 0.01f)
+    {
+        speed = 0.0f;
+        stopTimer();
+    }
+}
+
+void Chevrons::paintButton (juce::Graphics& g, bool, bool)
+{
+    const auto& p = paletteOf (*this);
+    g.fillAll (p.red);
+    g.setColour (p.stripe);
+    constexpr auto tile = chevronTile;
+    const auto h = (float) getHeight();
+    for (float x = -h - tile + offset; x < (float) getWidth() + tile; x += tile)
+    {
+        juce::Path stripe;
+        stripe.addQuadrilateral (x, h, x + tile * 0.5f, h, x + tile * 0.5f + h, 0.0f, x + h, 0.0f);
+        g.fillPath (stripe);
+    }
+}
+
+//==============================================================================
+
+DensityDial::DensityDial (Processor& p, bool isMost) : Dial (isMost ? "Most" : "Fewest"), processor (p), most (isMost)
+{
+    setRange (1, highestDensity, 1);
+    setSkewFactorFromMidPoint (12);
+    setDoubleClickReturnValue (true, isMost ? Density {}.most : Density {}.least);
+    setTooltip (isMost ? "Most notes a bar Random makes" : "Fewest notes a bar Random makes");
+    valueText = [this] { return juce::String (juce::roundToInt (getValue())) + " /bar"; };
+    onValueChange = [this]
+    {
+        auto d = processor.density();
+        const auto v = juce::roundToInt (getValue());
+        if (most) // the other one gives way
+            d = { juce::jmin (d.least, v), v };
+        else
+            d = { v, juce::jmax (d.most, v) };
+        processor.setDensity (d);
+    };
+}
+
+void DensityDial::refresh()
+{
+    if (! isMouseButtonDown())
+        setValue (most ? processor.density().most : processor.density().least, juce::dontSendNotification);
 }
 
 void SwitchedOff::paint (juce::Graphics& g)
@@ -36,8 +200,12 @@ void SwitchedOff::paint (juce::Graphics& g)
     g.drawText ("BYPASSED", getLocalBounds(), juce::Justification::centred, false);
 }
 
+Panel::SectionButtons::SectionButtons (const juce::String& w) : what (w), dice (Icon::Dice, "Randomise " + w), lock (Icon::Unlocked, "Lock " + w) {}
+
 Panel::Panel (Processor& p)
-    : field (p), processor (p),
+    : field (p), processor (p), texture (makeGrain()),
+      back (Icon::Back, "Previous sound (Left arrow)"), forward (Icon::Forward, "Next sound (Right arrow)"),
+      star (Icon::Star, "Add to favourites (F)"), list (Icon::List, "Favourites"), reset (Icon::Reset, "Start over (Left arrow undoes)"),
       transpose (p, id::transpose, "Transpose"), speed (p, id::speed, "Speed"),
       run ("Run", "Keep going while Live is stopped"), runAttachment (*p.parameters().getParameter (id::run), run),
       scale ("Scale", "Scale"), root ("C3", "Root note"),
@@ -46,10 +214,42 @@ Panel::Panel (Processor& p)
       motion (p, id::motion, "Motion"), velocityMin (p, id::velocityMin, "Vel min"), velocityMax (p, id::velocityMax, "Vel max"),
       x (p, "X", &Patch::x), y (p, "Y", &Patch::y),
       nodes (p, "Nodes", 1, maxNodes, 1, 8, [] (const Patch& patch) { return patch.nodeCount; },
-             [] (Patch& patch, double v) { patch.nodeCount = juce::roundToInt (v); }, [] (const Patch& patch) { return juce::String (patch.nodeCount); })
+             [] (Patch& patch, double v) { patch.nodeCount = juce::roundToInt (v); }, [] (const Patch& patch) { return juce::String (patch.nodeCount); }),
+      fewest (p, false), most (p, true), landing ({ "Now", "Beat", "Bar" }, "When a roll lands")
 {
     setLookAndFeel (&look);
     setWantsKeyboardFocus (true);
+    obi.setTooltip ("A new pattern (R)");
+    obi.onClick = [this] { roll(); };
+    obi.onEnter = [this] { chevrons.crawl(); };
+    chevrons.crawlWhile = [this] { return obi.isMouseOver(); };
+    chevrons.onClick = [this]
+    {
+        const auto light = ! processor.library.lightTheme();
+        processor.library.setLightTheme (light);
+        setLight (light);
+    };
+    rollFrames.tick = [this] { rollFrame(); };
+    back.onClick = [this] { processor.goBack(); };
+    forward.onClick = [this] { processor.goForward(); };
+    star.onClick = [this]
+    {
+        processor.library.toggleFavourite (shown);
+        shownIsFavourite = processor.library.isFavourite (shown);
+    };
+    list.onClick = [this] { showFavourites(); };
+    reset.onClick = [this] { processor.reset(); };
+    landing.setTooltip ("When a roll takes over");
+    landing.onPick = [this] (int i) { processor.setLanding ((Landing) i); };
+    for (int i = 0; i < numSections; ++i)
+    {
+        auto& buttons = sections[(size_t) i];
+        buttons.dice.onClick = [this, i] { processor.rollOwn ((Section) i); };
+        buttons.lock.onClick = [this, i] { processor.setLocked ((Section) i, ! processor.locks()[(Section) i]); };
+        addAndMakeVisible (buttons.dice);
+        addAndMakeVisible (buttons.lock);
+    }
+
     run.setClickingTogglesState (true);
     run.live = true;
     scale.onClick = [this] { showScales(); };
@@ -63,11 +263,12 @@ Panel::Panel (Processor& p)
     velocityMin.setTooltip ("Velocity at a wire's thin end");
     velocityMax.setTooltip ("Velocity at a wire's thick end");
     nodes.setTooltip ("How many nodes");
-    for (auto* c : std::initializer_list<juce::Component*> { &field, &transpose, &speed, &run, &scale, &root, &pitches, &wire, &quantize, &strength,
+    for (auto* c : std::initializer_list<juce::Component*> { &obi, &chevrons, &back, &forward, &star, &list, &reset, &fewest, &most, &landing, &field, &transpose, &speed, &run, &scale, &root, &pitches, &wire, &quantize, &strength,
                                                              &length, &motion, &velocityMin, &velocityMax, &x, &y, &nodes })
         addAndMakeVisible (c);
     addChildComponent (switchedOff);
     setSize (width, height);
+    setLight (processor.library.lightTheme());
     refresh();
     startTimerHz (30);
 }
@@ -77,7 +278,32 @@ Panel::~Panel() { setLookAndFeel (nullptr); }
 void Panel::refresh()
 {
     switchedOff.setVisible (processor.isSwitchedOff());
+    if (rollQueued && ! processor.isLanding())
+        startRoll();
     const auto patch = processor.shownPatch();
+    if (patch != shown)
+    {
+        if (patch.number != shown.number)
+            repaint (contentLeft, 0, 420, headHeight);
+        shown = patch;
+        shownIsFavourite = processor.library.isFavourite (shown);
+    }
+    back.setEnabled (processor.canGoBack());
+    forward.setEnabled (processor.canGoForward());
+    star.setIcon (shownIsFavourite ? Icon::StarFilled : Icon::Star);
+    star.setTooltip (shownIsFavourite ? "Remove from favourites (F)" : "Add to favourites (F)");
+    fewest.refresh();
+    most.refresh();
+    landing.setSelected ((int) processor.landing());
+    for (int i = 0; i < numSections; ++i)
+    {
+        auto& buttons = sections[(size_t) i];
+        const auto locked = processor.locks()[(Section) i];
+        buttons.dice.setEnabled (! locked);
+        buttons.lock.setToggleState (locked, juce::dontSendNotification);
+        buttons.lock.setIcon (locked ? Icon::Locked : Icon::Unlocked);
+        buttons.lock.setTooltip ((locked ? "Unlock " : "Lock ") + buttons.what);
+    }
     const auto transposed = processor.display().transposedTo.load();
     pitches.refresh (patch, transposed);
     field.setLitNode (pitches.hoveredNode());
@@ -95,24 +321,84 @@ void Panel::paint (juce::Graphics& g)
 {
     const auto& p = look.palette();
     g.fillAll (p.ground);
+    g.setTiledImageFill (texture, 0, 0, 1.0f);
+    g.fillRect (getLocalBounds());
     g.setColour (p.text);
     g.setFont (font (Face::Display, 18.0f));
     g.drawText ("RT-FD17", contentLeft, 0, 120, headHeight, juce::Justification::centredLeft, false);
+    g.setFont (font (Face::Display, 30.0f));
+    {
+        // While rolling, each digit spins like an odometer's and lands in turn.
+        const auto number = catalogueNumber (shown.number);
+        const auto display = font (Face::Display, 30.0f);
+        const auto since = sinceRoll();
+        auto at = (float) contentLeft + 124.0f;
+        const auto digits = number.length() - 4;
+        for (int k = 0; k < number.length(); ++k)
+        {
+            const juce::String glyph = juce::String::charToString (number[k]);
+            const auto w = juce::GlyphArrangement::getStringWidth (display, glyph);
+            auto drawn = glyph;
+            auto dy = 0.0f;
+            const auto d = k - digits;
+            if (d >= 0)
+            {
+                const auto lands = 150.0 + 75.0 * d;
+                if (since < lands)
+                {
+                    drawn = juce::String ((int) (since / 30.0 + d * 3) % 10);
+                    dy = -6.0f + (float) std::fmod (since / 30.0, 1.0) * 12.0f;
+                }
+                else if (since < lands + 120.0)
+                    dy = -5.0f * (1.0f - (float) ((since - lands) / 120.0));
+            }
+            g.drawText (drawn, juce::Rectangle<float> (at, dy, w + 4.0f, (float) headHeight), juce::Justification::centredLeft, false);
+            at += w;
+        }
+    }
     const Shelves s;
     drawRail (g, p, s.pitch, "PITCH");
     drawRail (g, p, s.wires, "WIRES");
     drawRail (g, p, s.notes, "NOTES");
     drawRail (g, p, s.motion, "MOTION");
+    drawRail (g, p, s.random, "RANDOM");
     g.setColour (p.dim);
     g.setFont (labelFont());
     const auto m = inside (s.motion);
     g.drawText ("X", m.getX() + 6, m.getY(), 20, smallButton, juce::Justification::centredLeft, false);
     g.drawText ("Y", m.getX() + LfoPane::width + 12 + 6, m.getY(), 20, smallButton, juce::Justification::centredLeft, false);
+    const auto r = inside (s.random);
+    g.drawText ("DENSITY", r.getX() + 6, r.getY(), 100, smallButton, juce::Justification::centredLeft, false);
+    g.drawText ("LANDS", landing.getX(), r.getY(), 100, smallButton, juce::Justification::centredLeft, false);
 }
 
 void Panel::resized()
 {
     const Shelves s;
+    obi.setBounds (0, 0, obiWidth, height - chevronHeight);
+    chevrons.setBounds (0, height - chevronHeight, obiWidth, chevronHeight);
+    auto button = contentLeft + 326;
+    for (auto* b : { &back, &forward, &star, &list, &reset })
+    {
+        b->setBounds (button, (headHeight - buttonSize) / 2, buttonSize, buttonSize);
+        button += buttonSize + 6;
+    }
+    const auto corner = [this] (Section section, juce::Rectangle<int> shelf)
+    {
+        auto top = inside (shelf).removeFromTop (smallButton);
+        sections[(size_t) section].lock.setBounds (top.removeFromRight (smallButton));
+        top.removeFromRight (2);
+        sections[(size_t) section].dice.setBounds (top.removeFromRight (smallButton));
+    };
+    corner (Section::Motion, s.motion);
+    corner (Section::Wires, s.wires);
+    corner (Section::Pitch, s.pitch);
+    corner (Section::Notes, s.notes);
+    auto rolls = inside (s.random).withTrimmedTop (24).withHeight (70);
+    fewest.setBounds (rolls.removeFromLeft (76));
+    most.setBounds (rolls.removeFromLeft (76));
+    rolls.removeFromLeft (16);
+    landing.setBounds (rolls.withSizeKeepingCentre (rolls.getWidth(), buttonSize).translated (0, -8));
     field.setBounds (contentLeft, headHeight, columnLeft - gap - contentLeft, fieldHeight);
     switchedOff.setBounds (contentLeft, headHeight, contentWidth, shelfTop + shelfHeight - headHeight);
 
@@ -147,11 +433,92 @@ bool Panel::keyPressed (const juce::KeyPress& key)
 {
     if (key.getModifiers().isCommandDown() || key.getModifiers().isAltDown())
         return false; // leave the host's shortcuts alone
-    if (key.isKeyCode (juce::KeyPress::deleteKey) || key.isKeyCode (juce::KeyPress::backspaceKey))
+    const auto letter = juce::CharacterFunctions::toLowerCase (key.getTextCharacter());
+    if (letter == 'r')
+        roll();
+    else if (letter == 'f')
+        star.onClick();
+    else if (key.isKeyCode (juce::KeyPress::leftKey))
+        processor.goBack();
+    else if (key.isKeyCode (juce::KeyPress::rightKey))
+        processor.goForward();
+    else if (key.isKeyCode (juce::KeyPress::deleteKey) || key.isKeyCode (juce::KeyPress::backspaceKey))
         field.removePicked();
     else
         return false;
     return true;
+}
+
+void Panel::setLight (bool light)
+{
+    look.setPalette (light ? Palette::light() : Palette::dark());
+    chevrons.setTooltip (light ? "Switch to the dark theme" : "Switch to the light theme");
+    sendLookAndFeelChange();
+    repaint();
+}
+
+void Panel::roll()
+{
+    if (! processor.canRoll())
+        return;
+    processor.roll();
+    rollQueued = true;
+    refresh();
+}
+
+void Panel::startRoll()
+{
+    rollQueued = false;
+    frozenRoll = -1.0;
+    rollStarted = juce::Time::getMillisecondCounterHiRes();
+    rollFrames.startTimerHz (60);
+    rollFrame();
+}
+
+void Panel::showRollAt (double ms)
+{
+    rollFrames.stopTimer();
+    frozenRoll = ms < rollLength ? ms : -1.0;
+    rollStarted = frozenRoll >= 0.0 ? 0.0 : juce::Time::getMillisecondCounterHiRes() - rollLength;
+    rollFrame();
+    repaint();
+}
+
+double Panel::sinceRoll() const
+{
+    return rollStarted < 0.0 ? 1.0e9 : frozenRoll >= 0.0 ? frozenRoll : juce::Time::getMillisecondCounterHiRes() - rollStarted;
+}
+
+void Panel::rollFrame()
+{
+    const auto since = sinceRoll();
+    const auto done = since >= rollLength;
+    const auto t = juce::jlimit (0.0, 1.0, (since - 80.0) / 480.0);
+    obi.setRoll (done ? 1.0e9 : since);
+    field.setGrow (done ? 1.0f : (float) (1.0 - std::pow (1.0 - t, 3.0)));
+    repaint (contentLeft + 120, 0, 200, headHeight);
+    if (done)
+    {
+        rollFrames.stopTimer();
+        rollStarted = -1.0;
+    }
+}
+
+void Panel::showFavourites()
+{
+    const auto favourites = processor.library.favourites();
+    juce::PopupMenu menu;
+    menu.setLookAndFeel (&look);
+    menu.addSectionHeader ("FAVOURITES");
+    if (favourites.empty())
+        menu.addItem (-1, "None yet", false);
+    for (size_t i = 0; i < favourites.size(); ++i)
+        menu.addItem ((int) i + 1, describe (favourites[i]));
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (list), [safe = juce::Component::SafePointer<Panel> (this), favourites] (int picked)
+    {
+        if (safe != nullptr && picked > 0 && picked <= (int) favourites.size())
+            safe->processor.recall (favourites[(size_t) picked - 1]);
+    });
 }
 
 void Panel::showScales()

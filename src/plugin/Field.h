@@ -21,6 +21,7 @@ public:
     void setLitNode (int); // its slider is under the mouse; -1 for none
     int hoveredNode() const { return nodeUnder; }
     void advance (double seconds); // one frame: takes the nodes' places and the plucks
+    void setGrow (float g) { grow = g; } // after a roll, wires draw in from their thin ends, 0 to 1
     std::function<void()> onPick;
 
     void paint (juce::Graphics&) override;
@@ -43,6 +44,8 @@ private:
     void paintNodes (juce::Graphics&, const Palette&, const Patch&);
 
     Processor& processor;
+    Patch drawn; // what's on screen: a roll shows when it lands
+    float grow = 1.0f;
     int pickedWire = 0;
     Grab hovered, held;
     juce::Point<float> heldFrom;

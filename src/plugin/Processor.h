@@ -1,21 +1,46 @@
 #pragma once
 
-#include "Parameters.h"
+#include "Library.h"
 #include "dsp/Engine.h"
+#include "dsp/Roll.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
 namespace fd17
 {
 
+// When a roll takes over from the sound before it.
+enum class Landing { Now, Beat, Bar };
+
 class Processor : public juce::AudioProcessor
 {
 public:
-    Processor();
+    // libraryFolder is only given by tests.
+    explicit Processor (juce::File libraryFolder = {});
 
     //== The sound. Message thread.
-    Patch shownPatch() const;
-    void edit (const std::function<void (Patch&)>&); // a change by hand
+    Patch shownPatch() const; // what is playing now, which automation may have rolled
+    void edit (const std::function<void (Patch&)>&); // a change by hand. Keeps an automated roll
+
+    void roll();
+    void rollOwn (Section); // a section's own dice
+    void reset();           // back to the starting sound. Back undoes it
+    void goBack() { travel (-1); }
+    void goForward() { travel (1); }
+    bool canGoBack() const { return cursor > 0; }
+    bool canGoForward() const { return cursor + 1 < visited.size(); }
+    void recall (const Patch&); // adds it to the history
+
+    Locks locks() const;
+    void setLocked (Section, bool);
+    bool canRoll() const; // false when everything Random rolls is locked
+    Density density() const;
+    void setDensity (Density);
+    Landing landing() const { return (Landing) landingWhen.load(); }
+    void setLanding (Landing);
+    bool isLanding() const { return waitingToLand.load() && ! isSwitchedOff(); } // a roll waits for its beat or bar
+
+    Library library;
 
     //== For the window
     struct Shown // written by the audio thread after each block
@@ -51,17 +76,32 @@ public:
     void setStateInformation (const void*, int) override;
 
 private:
+    Patch editedPatch() const;
     void apply (const Patch&, bool newSound);
+    void remember (const Patch&);
+    void travel (int steps);
+    void rollNotes (int number);
+    void projectChanged();
 
     // Audio thread.
+    struct Song : Transport
+    {
+        double barStart = 0.0, barBeats = 4.0;
+    };
     void takeIncoming();
+    void rollFromSong (const Song&);
+    void dropOverlay();
+    void land (const Patch&, bool isOverlay);
+    const Patch& playing() const { return overlayOn ? overlay : held; }
+    int samplesToLanding (const Song&, double from, int numSamples) const;
+    void run (const Song&, const Settings&, int start, int numSamples, int numIn, juce::MidiBuffer&);
     Settings readSettings() const;
-    Transport readTransport() const;
-    void send (juce::MidiBuffer&);
+    Song readSong() const;
+    void send (juce::MidiBuffer&, int offset);
     void publish();
 
     juce::AudioProcessorValueTreeState state;
-    std::atomic<float>*run, *transpose, *speed, *quantize, *strength, *length, *motion, *velocityMin, *velocityMax;
+    std::atomic<float>*random, *runs, *transpose, *speed, *quantize, *strength, *length, *motion, *velocityMin, *velocityMax;
 
     mutable juce::SpinLock editedLock;
     Patch edited = startingPatch();
@@ -74,16 +114,38 @@ private:
     juce::SpinLock incomingLock;
     Incoming incoming;
 
-    // Audio thread only.
+    std::atomic<int> lockBits { 0 }; // by Section
+    std::atomic<int> fewestNotes { Density {}.least }, mostNotes { Density {}.most };
+    std::atomic<int> landingWhen { 0 };
+    std::atomic<bool> waitingToLand { false };
+
+    // Audio thread only. held is the sound as set by hand or rolled in the window. An
+    // automated roll plays over it until playback starts again.
     Engine engine;
-    Patch held = startingPatch();
+    Patch held = startingPatch(), overlay, arriving;
+    bool overlayOn = false, overlayDirty = false, arrives = false, arrivingIsOverlay = false;
+    bool randomWasDown = false, wasPlaying = false;
+    double lastPpq = 0.0;
+    uint64_t idleRolls = 0;
     std::array<NoteIn, 256> notesIn;
+    juce::MidiBuffer out;
+
+    // What the audio thread rolled, for the window.
+    mutable juce::SpinLock overlayLock;
+    Patch overlayShown;
+    std::atomic<bool> overlayIsShown { false };
+
+    // Message thread only.
+    std::vector<Patch> visited;
+    size_t cursor = 0;
+    juce::Random dice;
 
     Shown shown;
     juce::AbstractFifo hitQueue { 512 };
     std::array<Hit, 512> hits;
     std::atomic<bool> hostBypassed { false }, released { false };
 
+    JUCE_DECLARE_WEAK_REFERENCEABLE (Processor)
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Processor)
 };
 

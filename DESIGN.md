@@ -120,12 +120,12 @@ A fixed 1280 x 800 canvas, scaled by the host window with its shape locked. The 
 
 | Band | Top | Height | Holds |
 |---|---|---|---|
-| Head | 0 | 56 | Wordmark, number, back, forward, favourite, favourites, reset; Transpose, Speed and Run at the right |
+| Head | 0 | 56 | Wordmark, number, back, forward, favourite, favourites, reset; Density and landing; Transpose, Speed, Free and Run at the right |
 | Field | 56 | 490 | The field, 748 wide, 8 of air, then the 400px column |
-| Shelf | 554 | 118 | MOTION (764), 8 of air, RANDOM (384) |
+| Shelf | 554 | 118 | MOTION, all 1156 |
 | History | 680 | 120 | The history strip |
 
-The column holds three shelves, 8px apart: PITCH (230), WIRES (122), NOTES (122). A shelf is raised, with its name upright in a 28px column and a strong line along its top. MOTION, WIRES, PITCH and NOTES each have a 20px dice and lock in their top right corner: Random's sections. RANDOM has none.
+The column holds three shelves, 8px apart: PITCH (230), WIRES (122), NOTES (122). A shelf is raised, with its name upright in a 28px column and a strong line along its top. MOTION, WIRES, PITCH and NOTES each have a 20px dice and lock in their top right corner: Random's sections. The scale and the root have a lock each, right after them.
 
 There is no settings page: everything is on this one.
 

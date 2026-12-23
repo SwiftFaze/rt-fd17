@@ -8,8 +8,8 @@ namespace fd17
 
 namespace
 {
-enum class Recipe { Ribbon, Swarm, Pendulum, Orbit, Cage, Sparse };
-constexpr int numRecipes = 6;
+enum class Recipe { Ribbon, Swarm, Pendulum, Orbit, Cage, Sparse, Wander };
+constexpr int numRecipes = 7;
 
 float between (Rng& r, float low, float high) { return low + (high - low) * r.uniform(); }
 bool oneIn (Rng& r, int n) { return r.range (1, n) == 1; }
@@ -72,9 +72,25 @@ void rollMotion (Patch& p, Recipe recipe, Rng& r)
             speedX = r.range (4, 7);
             speedY = r.range (2, 6);
             break;
+        case Recipe::Wander:
+            p.x.wave = p.y.wave = Wave::Random;
+            p.x.phase = between (r, 0.2f, 0.7f);
+            p.y.phase = between (r, 0.2f, 0.7f);
+            break;
     }
     if (oneIn (r, 6))
         p.x.wave = p.x.wave == Wave::Sine ? Wave::Triangle : Wave::Sine;
+    // Most sounds are bent out of shape a little, some a lot.
+    if (oneIn (r, 5))
+        (oneIn (r, 2) ? p.x : p.y).wave = Wave::Random;
+    for (auto* lfo : { &p.x, &p.y })
+    {
+        lfo->seed = r.range (0, 9999);
+        if (oneIn (r, 2))
+            lfo->fm = between (r, 0.1f, oneIn (r, 3) ? 0.9f : 0.45f);
+        if (oneIn (r, 3))
+            lfo->am = between (r, 0.2f, 0.7f);
+    }
     setSpeed (p.x, speedX);
     setSpeed (p.y, speedY);
 }
@@ -124,6 +140,7 @@ void rollWires (Patch& p, Recipe recipe, Rng& r)
                 add (-0.65f + 1.3f * ((float) i + 0.5f * r.uniform()) / (float) n + 0.1f, r.bipolar() * 0.15f, r.bipolar() * 0.35f, between (r, 1.2f, 1.9f));
             break;
         case Recipe::Swarm:
+        case Recipe::Wander:
             for (int i = 0, n = r.range (4, 6); i < n; ++i)
                 add (r.bipolar() * 0.75f, r.bipolar() * 0.75f, r.uniform() * pi, between (r, 0.4f, 0.8f));
             break;
@@ -270,6 +287,40 @@ void walk (std::array<float, countSteps + 1>& out, Wave wave, float amp, double 
             out[(size_t) i] = amp * (1.0f - std::abs (4.0f * t - 2.0f));
         }
 }
+
+// The same for one bent by chance. One thing at a time, over the whole way.
+void walk (std::array<float, countSteps + 1>& out, const Swing& swing, double rate, double from)
+{
+    const auto& lfo = swing.lfo;
+    if (swing.isPlain())
+        return walk (out, lfo.wave, lfo.amp, rate, from);
+    constexpr auto count = countSteps + 1;
+    std::array<float, count> cycles, bent;
+    const auto start = (float) from, step = (float) rate, fm = lfo.fm, am = lfo.am, amp = lfo.amp;
+    for (int i = 0; i < count; ++i)
+        cycles[(size_t) i] = start + step * (float) i;
+    bent = cycles;
+    if (fm > 0.0f)
+        for (int i = 0; i < count; ++i)
+            bent[(size_t) i] += fm * Drift::at (cycles[(size_t) i], swing.speeds);
+    if (lfo.wave == Wave::Random)
+        for (int i = 0; i < count; ++i)
+            out[(size_t) i] = amp * Drift::at (bent[(size_t) i] * 2.0f, swing.path);
+    else
+    {
+        const auto isSine = lfo.wave == Wave::Sine;
+        for (int i = 0; i < count; ++i) // FM can take it back by a cycle, so start two on
+        {
+            auto t = bent[(size_t) i] + (isSine ? 2.0f : 2.25f);
+            t -= (float) (int) t;
+            const auto u = 2.0f * t - 1.0f, a = -4.0f * u * (1.0f - std::abs (u));
+            out[(size_t) i] = amp * (isSine ? 0.775f * a + 0.225f * a * std::abs (a) : 1.0f - std::abs (4.0f * t - 2.0f));
+        }
+    }
+    if (am > 0.0f)
+        for (int i = 0; i < count; ++i)
+            out[(size_t) i] *= 1.0f - am * (0.5f + 0.5f * Drift::at (cycles[(size_t) i], swing.swings));
+}
 }
 
 float notesPerBar (const Patch& p)
@@ -280,8 +331,8 @@ float notesPerBar (const Patch& p)
     {
         if (p.nodes[(size_t) n].muted)
             continue;
-        walk (x, p.x.wave, p.x.amp, nodeRate (p.x, n, 1.0, 120.0) / 12.0, n * phaseCycles (p.x.phase));
-        walk (y, p.y.wave, p.y.amp, nodeRate (p.y, n, 1.0, 120.0) / 12.0, n * phaseCycles (p.y.phase) + 0.25);
+        walk (x, Swing (p.x, 0, n), nodeRate (p.x, n, 1.0, 120.0) / 12.0, n * phaseCycles (p.x.phase));
+        walk (y, Swing (p.y, 1, n), nodeRate (p.y, n, 1.0, 120.0) / 12.0, n * phaseCycles (p.y.phase) + 0.25);
         for (int w = 0; w < p.wireCount; ++w)
         {
             const auto& wire = p.wires[(size_t) w];
@@ -324,13 +375,23 @@ Patch makeRoll (int number, const Patch& base, const Locks& locks, const Density
 {
     const auto least = (float) std::min (density.least, density.most), most = (float) std::max (density.least, density.most);
     const auto middle = std::sqrt (least * most);
-    auto best = base;
+    auto from = base;
+    {
+        Rng r (hashOf ((uint64_t) number, 1, 0x9179));
+        const auto scale = r.range (0, (int) scales.size() - 2); // chromatic only by hand
+        const auto root = 60 + r.range (-12, 7);
+        if (! locks[Section::Scale])
+            from.scale = scale;
+        if (! locks[Section::Root])
+            from.root = root;
+    }
+    auto best = from;
     auto bestMiss = 1.0e9f;
-    // Three sounds, each adjusted up to three times.
-    for (int attempt = 0; attempt < 3; ++attempt)
+    // Two sounds, each adjusted up to three times.
+    for (int attempt = 0; attempt < 2; ++attempt)
     {
         Rng r (hashOf ((uint64_t) number, (uint64_t) attempt, 0xfd17));
-        auto p = base;
+        auto p = from;
         p.number = number;
         const auto recipe = (Recipe) r.range (0, numRecipes - 1);
         if (! locks[Section::Motion])
@@ -362,19 +423,30 @@ Patch makeRoll (int number, const Patch& base, const Locks& locks, const Density
     return best;
 }
 
-Patch rollSection (int number, const Patch& base, Section section, const Density& density)
+Patch rollSection (int number, const Patch& base, Section section, const Locks& locks, const Density& density)
 {
     Locks others;
     others.on.fill (true);
     others.on[(size_t) section] = false;
-    auto from = base;
     if (section == Section::Pitch)
-    {
-        Rng r (hashOf ((uint64_t) number, 1, 0x9179));
-        from.scale = r.range (0, (int) scales.size() - 2); // chromatic only by hand
-        from.root = 60 + r.range (-12, 7);
-    }
-    return makeRoll (number, from, others, density);
+        for (const auto s : { Section::Pitch, Section::Scale, Section::Root })
+            others.on[(size_t) s] = locks[s];
+    return makeRoll (number, base, others, density);
+}
+
+NoteControls rollNotes (int number)
+{
+    Rng r (hashOf ((uint64_t) number, 2, 0x9179));
+    NoteControls c;
+    const int grids[] { 3, 3, 4, 5, 5, 5, 5, 6, 7, 7 }; // mostly eighths and sixteenths
+    c[NoteControl::Quantize] = (float) grids[r.range (0, 9)];
+    c[NoteControl::Strength] = r.range (0, 2) == 0 ? 0.5f + 0.5f * r.uniform() : 1.0f;
+    c[NoteControl::Length] = (float) r.range (1, 8);
+    c[NoteControl::Motion] = r.range (0, 1) == 0 ? r.uniform() : 0.0f;
+    const auto low = r.range (15, 75);
+    c[NoteControl::VelocityMin] = (float) low;
+    c[NoteControl::VelocityMax] = (float) r.range (std::min (120, low + 25), 127);
+    return c;
 }
 
 } // namespace fd17

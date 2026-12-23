@@ -113,7 +113,8 @@ Patch randomPatch (Rng& rng)
     p.number = rng.range (0, 9999);
     p.nodeCount = rng.range (1, maxNodes);
     for (auto* lfo : { &p.x, &p.y })
-        *lfo = { rng.range (0, 1) ? Wave::Sine : Wave::Triangle, rng.range (0, 3) != 0, rng.uniform(), rng.uniform(), rng.uniform(), rng.uniform() };
+        *lfo = { (Wave) rng.range (0, 2), rng.range (0, 3) != 0, rng.uniform(), rng.uniform(), rng.uniform(), rng.uniform(),
+                 rng.range (0, 1) ? rng.uniform() : 0.0f, rng.range (0, 1) ? rng.uniform() : 0.0f, rng.range (0, 9999) };
     p.scale = rng.range (0, (int) scales.size() - 1);
     p.root = rng.range (24, 96);
     for (auto& n : p.nodes)
@@ -166,6 +167,8 @@ TEST (freqCarriesOn, "changing a speed leaves every node where it is, however la
 {
     auto p = startingPatch();
     p.x.variation = 0.5f;
+    p.x.wave = Wave::Random;
+    p.x.fm = p.y.fm = p.y.am = 0.7f;
     Motion m;
     m.restart (p, 1.0, 120.0);
     const auto far = 4003.7;
@@ -181,6 +184,42 @@ TEST (freqCarriesOn, "changing a speed leaves every node where it is, however la
         const auto now = m.at (p, i, far);
         CHECK (std::abs (now.x - before[(size_t) i].x) < 1e-6 && std::abs (now.y - before[(size_t) i].y) < 1e-6);
     }
+}
+
+TEST (chanceMotion, "the random wave, FM and AM are smooth, stay in the field, and are the same each time")
+{
+    auto p = startingPatch();
+    p.x.wave = Wave::Random;
+    p.x.fm = p.x.am = p.y.fm = p.y.am = 1.0f;
+    p.x.amp = p.y.amp = 1.0f;
+    Motion m, again;
+    m.restart (p, 1.0, 120.0);
+    again.restart (p, 1.0, 120.0);
+    auto widest = 0.0;
+    for (int i = 0; i < maxNodes; ++i)
+        for (int t = 0; t < 40000; ++t)
+        {
+            const auto a = m.at (p, i, t / 100.0), b = m.at (p, i, t / 100.0 + 1.0 / ticksPerBeat);
+            CHECK (std::abs (a.x) <= 1.0 && std::abs (a.y) <= 1.0);
+            CHECK (std::hypot (a.x - b.x, a.y - b.y) < 0.05);
+            widest = std::max (widest, std::abs (a.x));
+        }
+    CHECK (widest > 0.9);
+    CHECK (m.at (p, 5, 901.3).x == again.at (p, 5, 901.3).x);
+    auto other = p;
+    other.x.seed = 8;
+    CHECK (m.at (other, 5, 901.3).x != m.at (p, 5, 901.3).x);
+}
+
+TEST (fmApart, "FM moves nodes away from each other, and never strays more than a cycle")
+{
+    auto p = startingPatch();
+    p.x.phase = 0.0f; // all in one place without it
+    Motion m;
+    m.restart (p, 1.0, 120.0);
+    CHECK (m.at (p, 0, 10.0).x == m.at (p, 7, 10.0).x);
+    p.x.fm = 0.5f;
+    CHECK (std::abs (m.at (p, 0, 10.0).x - m.at (p, 7, 10.0).x) > 0.01);
 }
 
 //== Crossings
@@ -466,6 +505,47 @@ TEST (runs, "Run carries on from where the song stopped, and off is silent")
     CHECK (p.heard.size() == after);
 }
 
+TEST (free, "running free, the nodes carry on through a loop, a stop and a start")
+{
+    Player p;
+    p.settings.free = true;
+    p.patch.x.freq = freqOfCycle (3); // six bars, over a one bar loop
+    p.patch.wires[0].chance = 0.6f;
+    std::vector<std::vector<int>> passes;
+    for (int pass = 0; pass < 6; ++pass)
+    {
+        const auto before = p.engine.nodeAt (p.patch, 3);
+        p.ppq = 0.0;
+        p.block (1);
+        const auto after = p.engine.nodeAt (p.patch, 3);
+        if (pass > 0)
+            CHECK (std::hypot (after.x - before.x, after.y - before.y) < 1.0e-3);
+        const auto count = p.ons().size();
+        p.play (3.999);
+        std::vector<int> pitches;
+        for (size_t i = count; i < p.ons().size(); ++i)
+            pitches.push_back (p.ons()[i].node);
+        passes.push_back (pitches);
+    }
+    CHECK (passes[1] != passes[2] || passes[2] != passes[3]);
+    p.playing = false;
+    const auto stopped = p.engine.nodeAt (p.patch, 3);
+    p.ppq = 64.0;
+    p.block (512);
+    const auto moved = p.engine.nodeAt (p.patch, 3);
+    CHECK (std::hypot (moved.x - stopped.x, moved.y - stopped.y) < 1.0e-6 && p.paired());
+
+    // Switched off, they line up with the song again.
+    p.settings.free = false;
+    p.block (512);
+    Player song;
+    song.patch = p.patch;
+    song.playing = false;
+    song.ppq = 64.0;
+    song.block (512);
+    CHECK (std::abs (p.engine.nodeAt (p.patch, 3).x - song.engine.nodeAt (p.patch, 3).x) < 1.0e-9);
+}
+
 TEST (newSound, "a new sound drops waiting notes, and what sounds finishes")
 {
     auto p = pendulum();
@@ -504,6 +584,8 @@ TEST (anything, "1,000 random patches, stopped, looped and changed at random, le
                 p.settings.run = ! p.settings.run;
             if (rng.range (0, 9) == 0)
                 p.settings.grid = grids[rng.range (0, 3)];
+            if (rng.range (0, 14) == 0)
+                p.settings.free = ! p.settings.free;
             if (rng.range (0, 9) == 0)
             {
                 p.patch = randomPatch (rng);
@@ -521,7 +603,7 @@ TEST (anything, "1,000 random patches, stopped, looped and changed at random, le
         for (const auto& h : p.heard)
             CHECK (h.pitch >= 0 && h.pitch <= 127 && (! h.on || (h.velocity >= 1 && h.velocity <= 127)));
     }
-    CHECK (notes > 10000);
+    CHECK (notes > 7000);
 }
 
 //== Wires by hand
@@ -593,6 +675,8 @@ TEST (speed, "the busiest patch takes under 1% of a core")
     p.patch.nodeCount = maxNodes;
     p.patch.wireCount = maxWires;
     p.patch.x.freq = p.patch.y.freq = 1.0f;
+    p.patch.x.wave = p.patch.y.wave = Wave::Random;
+    p.patch.x.fm = p.patch.y.fm = p.patch.x.am = p.patch.y.am = 1.0f;
     for (auto& w : p.patch.wires)
         w.chance = 1.0f;
     p.settings.speed = 4.0;

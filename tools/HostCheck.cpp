@@ -126,8 +126,8 @@ void checkHosted (const juce::File& file)
     juce::StringArray names;
     for (auto* p : plugin->getParameters())
         names.add (p->getName (100));
-    check (names.joinIntoString (", ") == "Random, Run, Transpose, Speed, Quantize, Strength, Length, Motion, Velocity Min, Velocity Max, Bypass",
-           "its parameters are the ten global controls and Bypass");
+    check (names.joinIntoString (", ") == "Random, Run, Transpose, Speed, Quantize, Strength, Length, Motion, Velocity Min, Velocity Max, Free, Bypass",
+           "its parameters are the eleven global controls and Bypass");
 
     for (const auto size : { 64, 512, 2048 })
     {
@@ -303,11 +303,66 @@ void checkRolls (const juce::File& scratch)
     check (processor.shownPatch().wires == wires && processor.shownPatch() != rolled.front(), "locked wires stay through a roll");
     processor.setLocked (Section::Motion, true);
     processor.setLocked (Section::Pitch, true);
+    processor.setLocked (Section::Notes, true);
     const auto before = processor.shownPatch();
+    const auto notesBefore = processor.shownNotes();
     processor.roll();
-    check (! processor.canRoll() && processor.shownPatch() == before, "with everything locked, Random does nothing");
+    check (! processor.canRoll() && processor.shownPatch() == before && processor.shownNotes() == notesBefore, "with everything locked, Random does nothing");
+    processor.setLocked (Section::Notes, false);
+    processor.roll();
+    check (! (processor.shownNotes() == notesBefore), "with only NOTES open, Random rolls those");
+    processor.goBack();
+    check (processor.shownNotes() == notesBefore && processor.shownPatch() == before, "and Back brings the old ones back");
     for (const auto s : { Section::Wires, Section::Motion, Section::Pitch })
         processor.setLocked (s, false);
+
+    {
+        Processor p (scratch);
+        const auto start = p.shownPatch();
+        auto moved = false;
+        for (int i = 0; i < 10; ++i)
+        {
+            p.roll();
+            p.rollOwn (Section::Pitch);
+            moved = moved || p.shownPatch().scale != start.scale || p.shownPatch().root != start.root;
+        }
+        check (! moved && p.shownPatch().nodes != start.nodes, "the pitches roll while scale and root stay locked, as they start");
+        p.setLocked (Section::Scale, false);
+        for (int i = 0; i < 10; ++i)
+        {
+            p.roll();
+            moved = moved || p.shownPatch().scale != start.scale;
+        }
+        check (moved && p.shownPatch().root == start.root, "unlocked, Random rolls the scale, and the root still stays");
+        p.setLocked (Section::Pitch, true);
+        const auto nodes = p.shownPatch().nodes;
+        p.rollOwn (Section::Pitch);
+        check (p.shownPatch().nodes == nodes && p.canRollOwn (Section::Pitch), "with the pitches locked, PITCH's dice rolls the scale alone");
+        p.setLocked (Section::Scale, true);
+        check (! p.canRollOwn (Section::Pitch), "and with all three locked, nothing");
+
+        // A project from before these locks.
+        juce::MemoryBlock saved;
+        p.setLocked (Section::Scale, false);
+        p.setLocked (Section::Root, false);
+        p.getStateInformation (saved);
+        Processor same (scratch);
+        same.setStateInformation (saved.getData(), (int) saved.getSize());
+        check (! same.locks()[Section::Scale] && ! same.locks()[Section::Root] && same.locks()[Section::Pitch], "the locks are saved");
+        auto xml = juce::AudioProcessor::getXmlFromBinary (saved.getData(), (int) saved.getSize());
+        xml->removeAttribute ("scaleLocked");
+        xml->removeAttribute ("rootLocked");
+        for (auto* e : xml->getChildByName ("RtFd17")->getChildIterator())
+            if (e->getStringAttribute ("id") == id::speed)
+                e->setAttribute ("value", 1.5);
+        juce::AudioProcessor::copyXmlToBinary (*xml, saved);
+        Processor old (scratch);
+        old.setStateInformation (saved.getData(), (int) saved.getSize());
+        check (old.locks()[Section::Scale] && old.locks()[Section::Root] && old.parameters().getRawParameterValue (id::speed)->load() == 0.0f,
+               "an older project opens with scale and root locked, and a speed over x1 brought down to it");
+    }
+    auto* speed = processor.parameters().getParameter (id::speed);
+    check (speed->getText (1.0f, 32) == "x1.00" && speed->getText (0.0f, 32).startsWith ("x0.06"), "Speed goes from " + speed->getText (0.0f, 32) + " to " + speed->getText (1.0f, 32));
 
     const auto length = processor.parameters().getRawParameterValue (id::length);
     const auto was = length->load();
@@ -319,10 +374,10 @@ void checkRolls (const juce::File& scratch)
     }
     check (changed && processor.shownPatch() == before, "the NOTES dice changes only the note controls");
 
-    processor.library.toggleFavourite (before);
-    check (Library (scratch).isFavourite (before), "a favourite is kept for every copy");
-    processor.library.toggleFavourite (before);
-    check (! processor.library.isFavourite (before), "and can be taken out again");
+    processor.library.toggleFavourite (processor.shownSound());
+    check (Library (scratch).isFavourite (processor.shownSound()), "a favourite is kept for every copy");
+    processor.library.toggleFavourite (processor.shownSound());
+    check (! processor.library.isFavourite (processor.shownSound()), "and can be taken out again");
 
     // Landing on the bar: the old sound plays until then.
     {
@@ -348,6 +403,7 @@ void checkRolls (const juce::File& scratch)
     // Automation: the same rolls on every render.
     {
         juce::String renders[2];
+        auto rolledNotes = false;
         for (auto& notes : renders)
         {
             Processor p (scratch);
@@ -361,6 +417,18 @@ void checkRolls (const juce::File& scratch)
                 h.play (120);
             }
             notes = h.notes();
+            rolledNotes = ! (p.shownNotes() == NoteControls {});
+            const auto parameterUntouched = p.parameters().getRawParameterValue (id::velocityMin)->load() == 30.0f && p.parameters().getRawParameterValue (id::length)->load() == 3.0f;
+            check (parameterUntouched, "it leaves the host's parameters alone");
+            if (&notes == &renders[1])
+            {
+                const auto kept = p.shownSound();
+                p.edit ([] (Patch& x) { x.nodes[0].muted = true; });
+                h.play (2);
+                check (p.shownNotes() == kept.notes, "and an edit keeps its NOTES with it");
+                p.goBack();
+                continue;
+            }
             check (p.shownPatch().number >= 0, "an automated roll shows in the window");
             h.head.playing = false;
             h.play (1);
@@ -370,6 +438,7 @@ void checkRolls (const juce::File& scratch)
             check (p.shownPatch() == startingPatch(), "and is gone when playback starts again");
         }
         check (renders[0].isNotEmpty() && renders[0] == renders[1], "automated Random plays the same notes on every render");
+        check (rolledNotes, "and rolls NOTES too");
     }
     // Saving.
     processor.setLocked (Section::Wires, true);
@@ -478,6 +547,17 @@ void checkWindow (const juce::File& folder, const juce::File& scratch)
     panel.showRollAt (260.0);
     screenshot (*editor, folder.getChildFile ("ui-rolling.png"));
     panel.showRollAt (9999.0);
+
+    processor.edit ([] (fd17::Patch& p)
+    {
+        p.x.wave = p.y.wave = fd17::Wave::Random;
+        p.x.fm = p.y.fm = 0.6f;
+        p.x.am = p.y.am = 0.4f;
+    });
+    processor.setLocked (fd17::Section::Scale, false);
+    processor.parameters().getParameter (fd17::id::free)->setValueNotifyingHost (1.0f);
+    animate (host, panel, 90);
+    screenshot (*editor, folder.getChildFile ("ui-random-motion.png"));
 
     // The busiest it gets, with a wire picked and things locked.
     fd17::Rng rng (12);

@@ -72,13 +72,15 @@ private:
     void end (int pitch, int64_t sample);
     void tick (int64_t index, double start, double beatsPerSample, const Transport&, const Settings&, const Patch&);
     void wait (const Waiting&);
+    void moveTo (double beat, bool carryOn, const Transport&, const Settings&, const Patch&);
     void play (const Settings&, const Patch&, const NoteIn*, int numNotesIn, int numSamples);
 
     double sampleRate = 48000.0;
     Motion motion;
     double position = 0.0;
     int64_t nextTick = 0;
-    bool active = false, wasPlaying = false, realign = false;
+    bool active = false, wasPlaying = false, wasFree = false, realign = false;
+    int64_t chanceShift = 0; // running free, Chance goes by the motion's ticks and not the song's
     int latch = -1;
     std::array<int64_t, maxNodes> lastStep {}; // of the grid, that each node played on
 

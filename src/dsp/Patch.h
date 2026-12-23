@@ -15,7 +15,7 @@ namespace fd17
 inline constexpr int maxNodes = 12, maxWires = 8;
 inline constexpr float shortestWire = 0.05f; // the field is 2 by 2
 
-enum class Wave { Sine, Triangle };
+enum class Wave { Sine, Triangle, Random };
 
 // Beats for one cycle of a synced LFO, slowest first.
 inline constexpr std::array<double, 13> cycleBeats { 64, 48, 32, 24, 16, 12, 8, 6, 4, 3, 2, 1.5, 1 };
@@ -26,10 +26,13 @@ struct AxisLfo
     Wave wave = Wave::Sine;
     bool sync = true;
     float freq = 0.5f, phase = 0.5f, variation = 0.0f, amp = 0.9f;
+    float fm = 0.0f, am = 0.0f; // how far chance bends each node's speed and swing
+    int seed = 0;               // which chance
 
     bool operator== (const AxisLfo& o) const
     {
-        return wave == o.wave && sync == o.sync && freq == o.freq && phase == o.phase && variation == o.variation && amp == o.amp;
+        return wave == o.wave && sync == o.sync && freq == o.freq && phase == o.phase && variation == o.variation && amp == o.amp
+            && fm == o.fm && am == o.am && seed == o.seed;
     }
 };
 
@@ -118,6 +121,7 @@ struct Settings
     int transpose = 0;
     double speed = 1.0;     // over both axes
     bool run = false;       // keep going while the song is stopped
+    bool free = false;      // the motion carries on through loops, jumps and starts
 };
 
 } // namespace fd17

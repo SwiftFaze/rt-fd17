@@ -15,9 +15,9 @@ public:
     // With no folder given, uses the user's application data.
     explicit Library (juce::File folder = {});
 
-    const std::vector<Patch>& favourites() const;
-    bool isFavourite (const Patch&) const;
-    void toggleFavourite (const Patch&);
+    const std::vector<Sound>& favourites() const;
+    bool isFavourite (const Sound&) const;
+    void toggleFavourite (const Sound&);
 
     bool lightTheme() const;
     void setLightTheme (bool);
@@ -27,7 +27,7 @@ private:
     void save (const juce::String& name, const juce::XmlElement&) const;
 
     juce::File folder;
-    mutable std::vector<Patch> cached; // as of the file's last change
+    mutable std::vector<Sound> cached; // as of the file's last change
     mutable juce::Time cachedAt;
 };
 

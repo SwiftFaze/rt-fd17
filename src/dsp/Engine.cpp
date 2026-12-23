@@ -92,7 +92,7 @@ void Engine::tick (int64_t index, double start, double beatsPerSample, const Tra
                 continue; // before playback began
             if (wire.chance < 1.0f)
             {
-                Rng rng (hashOf ((uint64_t) (patch.number + 1), (uint64_t) (w * 16 + n), (uint64_t) index));
+                Rng rng (hashOf ((uint64_t) (patch.number + 1), (uint64_t) (w * 16 + n), (uint64_t) (index + chanceShift)));
                 if (rng.uniform() >= wire.chance)
                     continue;
             }
@@ -178,6 +178,21 @@ void Engine::play (const Settings& settings, const Patch& patch, const NoteIn* n
             }
 }
 
+// The song is somewhere else now. The nodes line up with it, or carry on regardless.
+void Engine::moveTo (double beat, bool carryOn, const Transport& transport, const Settings& settings, const Patch& patch)
+{
+    if (carryOn)
+    {
+        motion.carry (position, beat);
+        chanceShift += std::llround ((position - beat) * ticksPerBeat);
+    }
+    else
+    {
+        motion.restart (patch, settings.speed, transport.bpm);
+        chanceShift = 0;
+    }
+}
+
 void Engine::process (const Transport& transport, const Settings& settings, const Patch& patch, const NoteIn* notesIn, int numNotesIn, int numSamples)
 {
     const auto beatsPerSample = transport.bpm / (60.0 * sampleRate);
@@ -185,17 +200,20 @@ void Engine::process (const Transport& transport, const Settings& settings, cons
     wasPlaying = transport.playing;
     if (started || stopped)
         latch = -1;
+    if (std::exchange (wasFree, settings.free) && ! settings.free)
+        realign = true;
+    const auto carryOn = settings.free && ! realign;
 
     if (! transport.playing && ! settings.run)
     {
         silence();
         if (position != transport.ppq)
         {
-            position = transport.ppq; // the nodes show where they'll be
-            motion.restart (patch, settings.speed, transport.bpm);
+            moveTo (transport.ppq, carryOn, transport, settings, patch); // the nodes show where they'll be
+            position = transport.ppq;
         }
         if (std::exchange (realign, false))
-            motion.restart (patch, settings.speed, transport.bpm);
+            moveTo (position, false, transport, settings, patch);
         motion.update (patch, settings.speed, transport.bpm, position);
         for (int i = 0; i < numNotesIn; ++i)
             latch = notesIn[i].note;
@@ -208,7 +226,7 @@ void Engine::process (const Transport& transport, const Settings& settings, cons
     if (started || jumped || realign || ! active)
     {
         if (started || jumped || realign)
-            motion.restart (patch, settings.speed, transport.bpm);
+            moveTo (start, carryOn, transport, settings, patch);
         nextTick = (int64_t) std::floor (start * ticksPerBeat + 1.0e-6);
         lastStep.fill (std::numeric_limits<int64_t>::min());
         realign = false;

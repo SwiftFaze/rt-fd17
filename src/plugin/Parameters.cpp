@@ -11,7 +11,7 @@ const juce::StringArray lengthNames { "1/64", "1/32", "1/32D", "1/16", "1/16D", 
 juce::String speedText (float octaves)
 {
     const auto times = std::exp2 (octaves);
-    return "x" + juce::String (times, times < 1.0f ? 2 : 1);
+    return "x" + juce::String (times, times < 0.1f ? 3 : 2);
 }
 }
 
@@ -26,7 +26,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     p.add (std::make_unique<AudioParameterBool> (pid (id::run), "Run", false));
     p.add (std::make_unique<AudioParameterInt> (pid (id::transpose), "Transpose", -24, 24, 0,
                                                 AudioParameterIntAttributes().withStringFromValueFunction ([] (int v, int) { return semitoneText (v); })));
-    p.add (std::make_unique<AudioParameterFloat> (pid (id::speed), "Speed", NormalisableRange<float> (-2.0f, 2.0f), 0.0f,
+    p.add (std::make_unique<AudioParameterFloat> (pid (id::speed), "Speed", NormalisableRange<float> (-4.0f, 0.0f), 0.0f,
                                                   AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return speedText (v); })));
     p.add (std::make_unique<AudioParameterChoice> (pid (id::quantize), "Quantize", gridNames, 5));
     p.add (std::make_unique<AudioParameterFloat> (pid (id::strength), "Strength", NormalisableRange<float> (0.0f, 1.0f), 1.0f, percent));
@@ -34,6 +34,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     p.add (std::make_unique<AudioParameterFloat> (pid (id::motion), "Motion", NormalisableRange<float> (0.0f, 1.0f), 0.0f, percent));
     p.add (std::make_unique<AudioParameterInt> (pid (id::velocityMin), "Velocity Min", 1, 127, 30));
     p.add (std::make_unique<AudioParameterInt> (pid (id::velocityMax), "Velocity Max", 1, 127, 120));
+    p.add (std::make_unique<AudioParameterBool> (pid (id::free), "Free", false));
     return p;
 }
 
@@ -67,7 +68,7 @@ juce::String stretchText (float v)
 
 namespace
 {
-const juce::StringArray waveIds { "sine", "triangle" }, directionIds { "both", "forward", "backward" };
+const juce::StringArray waveIds { "sine", "triangle", "random" }, directionIds { "both", "forward", "backward" };
 
 void saveLfo (juce::XmlElement& parent, const char* tag, const AxisLfo& lfo)
 {
@@ -78,6 +79,9 @@ void saveLfo (juce::XmlElement& parent, const char* tag, const AxisLfo& lfo)
     e->setAttribute ("phase", lfo.phase);
     e->setAttribute ("variation", lfo.variation);
     e->setAttribute ("amp", lfo.amp);
+    e->setAttribute ("fm", lfo.fm);
+    e->setAttribute ("am", lfo.am);
+    e->setAttribute ("seed", lfo.seed);
 }
 
 float number (const juce::XmlElement& e, const char* name, float low, float high, float usual)
@@ -97,6 +101,9 @@ void loadLfo (const juce::XmlElement& parent, const char* tag, AxisLfo& lfo)
     lfo.phase = number (*e, "phase", 0.0f, 1.0f, lfo.phase);
     lfo.variation = number (*e, "variation", 0.0f, 1.0f, lfo.variation);
     lfo.amp = number (*e, "amp", 0.0f, 1.0f, lfo.amp);
+    lfo.fm = number (*e, "fm", 0.0f, 1.0f, 0.0f);
+    lfo.am = number (*e, "am", 0.0f, 1.0f, 0.0f);
+    lfo.seed = juce::jlimit (0, 9999, e->getIntAttribute ("seed"));
 }
 }
 
@@ -165,6 +172,30 @@ Patch patchFromXml (const juce::XmlElement& xml)
             patch.wires[(size_t) patch.wireCount++] = w;
     }
     return patch;
+}
+
+std::unique_ptr<juce::XmlElement> toXml (const Sound& sound)
+{
+    auto xml = toXml (sound.patch);
+    if (sound.hasNotes)
+    {
+        auto* e = xml->createNewChildElement ("Notes");
+        for (size_t i = 0; i < noteIds.size(); ++i)
+            e->setAttribute (noteIds[i], sound.notes.value[i]);
+    }
+    return xml;
+}
+
+Sound soundFromXml (const juce::XmlElement& xml)
+{
+    Sound sound { patchFromXml (xml), {}, false };
+    if (const auto* e = xml.getChildByName ("Notes"))
+    {
+        sound.hasNotes = true;
+        for (size_t i = 0; i < noteIds.size(); ++i)
+            sound.notes.value[i] = number (*e, noteIds[i], 0.0f, 127.0f, sound.notes.value[i]); // the parameter does the rest
+    }
+    return sound;
 }
 
 } // namespace fd17

@@ -1,36 +1,63 @@
 #pragma once
 
-#include "Processor.h"
+#include "Panes.h"
 
 namespace fd17
 {
 
-// Step 1's throwaway window.
-class Editor : public juce::AudioProcessorEditor,
-               public juce::DragAndDropContainer,
-               private juce::Timer
+// Over the field and the shelves while the host has the plugin switched off. Clicks go
+// through: it can still be edited.
+class SwitchedOff : public juce::Component
+{
+public:
+    SwitchedOff() { setInterceptsMouseClicks (false, false); }
+    void paint (juce::Graphics&) override;
+};
+
+// Everything on screen, at a fixed size. The editor scales it.
+class Panel : public juce::Component,
+              private juce::Timer
+{
+public:
+    static constexpr int width = 1280, height = 800;
+
+    explicit Panel (Processor&);
+    ~Panel() override;
+    void refresh();
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    bool keyPressed (const juce::KeyPress&) override;
+    Field field;
+
+private:
+    void timerCallback() override { refresh(); }
+    void showScales();
+    void showRoots();
+
+    Processor& processor;
+    Look look;
+
+    HostDial transpose, speed;
+    OutlineButton run;
+    juce::ButtonParameterAttachment runAttachment;
+
+    OutlineButton scale, root;
+    PitchBars pitches;
+    WirePane wire;
+    HostDial quantize, strength, length, motion, velocityMin, velocityMax;
+    LfoPane x, y;
+    PatchDial nodes;
+
+    SwitchedOff switchedOff;
+    juce::TooltipWindow tooltips { this, 900 };
+};
+
+class Editor : public juce::AudioProcessorEditor
 {
 public:
     explicit Editor (Processor&);
-    void paint (juce::Graphics&) override;
     void resized() override;
-
-private:
-    struct DragTile : juce::Component
-    {
-        void paint (juce::Graphics&) override;
-        void mouseDown (const juce::MouseEvent&) override { started = false; }
-        void mouseDrag (const juce::MouseEvent&) override;
-        bool started = false;
-    };
-
-    void timerCallback() override;
-
-    Processor& processor;
-    juce::ToggleButton run { "Run while Live is stopped" }, alternate { "Alternate channels 1 and 2" };
-    juce::AudioProcessorValueTreeState::ButtonAttachment runAttachment, alternateAttachment;
-    juce::Label status;
-    DragTile tile;
+    Panel panel;
 };
 
 } // namespace fd17

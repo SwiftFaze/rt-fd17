@@ -9,9 +9,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 # The note generator. Plain C++, no JUCE, so it can be tested on its own.
-add_library(fd17_dsp STATIC
-    src/dsp/Engine.cpp
-    src/dsp/TestPattern.cpp)
+add_library(fd17_dsp STATIC src/dsp/Engine.cpp)
 target_include_directories(fd17_dsp PUBLIC src)
 if(MSVC)
     target_compile_options(fd17_dsp PRIVATE /W4 /permissive-)
@@ -21,9 +19,6 @@ enable_testing()
 add_executable(fd17_tests tests/EngineTests.cpp)
 target_link_libraries(fd17_tests PRIVATE fd17_dsp)
 add_test(NAME engine COMMAND fd17_tests)
-add_executable(fd17_pattern_tests tests/PatternTests.cpp)
-target_link_libraries(fd17_pattern_tests PRIVATE fd17_dsp)
-add_test(NAME pattern COMMAND fd17_pattern_tests)
 
 option(FD17_PLUGIN "Build the plugin as well as the engine" ON)
 if(FD17_PLUGIN)

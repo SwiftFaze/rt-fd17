@@ -1,0 +1,170 @@
+#include "Parameters.h"
+
+namespace fd17
+{
+
+namespace
+{
+const juce::StringArray gridNames { "Off", "1/4", "1/4T", "1/8", "1/8T", "1/16", "1/16T", "1/32" };
+const juce::StringArray lengthNames { "1/64", "1/32", "1/32D", "1/16", "1/16D", "1/8", "1/8D", "1/4", "1/4D", "1/2", "1/1" };
+
+juce::String speedText (float octaves)
+{
+    const auto times = std::exp2 (octaves);
+    return "x" + juce::String (times, times < 1.0f ? 2 : 1);
+}
+}
+
+juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
+{
+    using namespace juce;
+    AudioProcessorValueTreeState::ParameterLayout p;
+    const auto pid = [] (const char* name) { return ParameterID { name, 1 }; };
+    const auto percent = AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return percentText (v); });
+
+    p.add (std::make_unique<AudioParameterBool> (pid (id::random), "Random", false));
+    p.add (std::make_unique<AudioParameterBool> (pid (id::run), "Run", false));
+    p.add (std::make_unique<AudioParameterInt> (pid (id::transpose), "Transpose", -24, 24, 0,
+                                                AudioParameterIntAttributes().withStringFromValueFunction ([] (int v, int) { return semitoneText (v); })));
+    p.add (std::make_unique<AudioParameterFloat> (pid (id::speed), "Speed", NormalisableRange<float> (-2.0f, 2.0f), 0.0f,
+                                                  AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return speedText (v); })));
+    p.add (std::make_unique<AudioParameterChoice> (pid (id::quantize), "Quantize", gridNames, 5));
+    p.add (std::make_unique<AudioParameterFloat> (pid (id::strength), "Strength", NormalisableRange<float> (0.0f, 1.0f), 1.0f, percent));
+    p.add (std::make_unique<AudioParameterChoice> (pid (id::length), "Length", lengthNames, 3));
+    p.add (std::make_unique<AudioParameterFloat> (pid (id::motion), "Motion", NormalisableRange<float> (0.0f, 1.0f), 0.0f, percent));
+    p.add (std::make_unique<AudioParameterInt> (pid (id::velocityMin), "Velocity Min", 1, 127, 30));
+    p.add (std::make_unique<AudioParameterInt> (pid (id::velocityMax), "Velocity Max", 1, 127, 120));
+    return p;
+}
+
+juce::String catalogueNumber (int number) { return number < 0 ? juce::String ("FD ----") : "FD " + juce::String (number).paddedLeft ('0', 4); }
+juce::String noteName (int note) { return juce::MidiMessage::getMidiNoteName (note, true, true, 3); }
+
+juce::String freqText (const AxisLfo& lfo)
+{
+    if (! lfo.sync)
+    {
+        const auto hz = freeHz (lfo.freq);
+        return juce::String (hz, hz < 1.0 ? 2 : 1) + " Hz";
+    }
+    const auto beats = cycleBeats[(size_t) cycleIndex (lfo.freq)];
+    if (beats >= 4.0)
+        return juce::String (beats / 4.0) + (beats > 4.0 ? " bars" : " bar");
+    return beats == 1.0 ? juce::String ("1 beat") : juce::String (beats) + " beats";
+}
+
+juce::String phaseText (float v) { return juce::String (juce::roundToInt (phaseCycles (v) * 360.0)) + " deg"; }
+juce::String variationText (float v) { return juce::String (variationRatio (v) * 100.0, 1) + " %"; }
+juce::String percentText (float v) { return juce::String (juce::roundToInt (v * 100.0f)) + " %"; }
+juce::String semitoneText (int v) { return (v > 0 ? "+" : "") + juce::String (v) + " st"; }
+juce::String stretchText (float v)
+{
+    const auto times = std::exp2 (v);
+    return "x" + juce::String (times, times < 1.0f ? 2 : 1);
+}
+
+//== Saving
+
+namespace
+{
+const juce::StringArray waveIds { "sine", "triangle" }, directionIds { "both", "forward", "backward" };
+
+void saveLfo (juce::XmlElement& parent, const char* tag, const AxisLfo& lfo)
+{
+    auto* e = parent.createNewChildElement (tag);
+    e->setAttribute ("wave", waveIds[(int) lfo.wave]);
+    e->setAttribute ("sync", lfo.sync);
+    e->setAttribute ("freq", lfo.freq);
+    e->setAttribute ("phase", lfo.phase);
+    e->setAttribute ("variation", lfo.variation);
+    e->setAttribute ("amp", lfo.amp);
+}
+
+float number (const juce::XmlElement& e, const char* name, float low, float high, float usual)
+{
+    const auto v = (float) e.getDoubleAttribute (name, usual);
+    return std::isfinite (v) ? juce::jlimit (low, high, v) : usual;
+}
+
+void loadLfo (const juce::XmlElement& parent, const char* tag, AxisLfo& lfo)
+{
+    const auto* e = parent.getChildByName (tag);
+    if (e == nullptr)
+        return;
+    lfo.wave = (Wave) juce::jmax (0, waveIds.indexOf (e->getStringAttribute ("wave")));
+    lfo.sync = e->getBoolAttribute ("sync", true);
+    lfo.freq = number (*e, "freq", 0.0f, 1.0f, lfo.freq);
+    lfo.phase = number (*e, "phase", 0.0f, 1.0f, lfo.phase);
+    lfo.variation = number (*e, "variation", 0.0f, 1.0f, lfo.variation);
+    lfo.amp = number (*e, "amp", 0.0f, 1.0f, lfo.amp);
+}
+}
+
+std::unique_ptr<juce::XmlElement> toXml (const Patch& patch)
+{
+    auto xml = std::make_unique<juce::XmlElement> ("Patch");
+    xml->setAttribute ("format", patchFormat);
+    xml->setAttribute ("number", patch.number);
+    xml->setAttribute ("nodes", patch.nodeCount);
+    xml->setAttribute ("scale", scales[(size_t) patch.scale].id);
+    xml->setAttribute ("root", patch.root);
+    saveLfo (*xml, "X", patch.x);
+    saveLfo (*xml, "Y", patch.y);
+    for (const auto& n : patch.nodes)
+    {
+        auto* e = xml->createNewChildElement ("Node");
+        e->setAttribute ("step", n.step);
+        e->setAttribute ("muted", n.muted);
+    }
+    for (int i = 0; i < patch.wireCount; ++i)
+    {
+        const auto& w = patch.wires[(size_t) i];
+        auto* e = xml->createNewChildElement ("Wire");
+        e->setAttribute ("softX", w.softX);
+        e->setAttribute ("softY", w.softY);
+        e->setAttribute ("loudX", w.loudX);
+        e->setAttribute ("loudY", w.loudY);
+        e->setAttribute ("pitch", w.pitch);
+        e->setAttribute ("chance", w.chance);
+        e->setAttribute ("stretch", w.stretch);
+        e->setAttribute ("direction", directionIds[(int) w.direction]);
+    }
+    return xml;
+}
+
+Patch patchFromXml (const juce::XmlElement& xml)
+{
+    auto patch = startingPatch();
+    patch.wireCount = 0;
+    patch.number = juce::jlimit (-1, 9999, xml.getIntAttribute ("number", -1));
+    patch.nodeCount = juce::jlimit (1, maxNodes, xml.getIntAttribute ("nodes", 8));
+    patch.root = juce::jlimit (24, 96, xml.getIntAttribute ("root", 60));
+    for (size_t s = 0; s < scales.size(); ++s)
+        if (xml.getStringAttribute ("scale") == scales[s].id)
+            patch.scale = (int) s;
+    loadLfo (xml, "X", patch.x);
+    loadLfo (xml, "Y", patch.y);
+    size_t n = 0;
+    for (const auto* e : xml.getChildWithTagNameIterator ("Node"))
+        if (n < maxNodes)
+            patch.nodes[n++] = { juce::jlimit (-24, 24, e->getIntAttribute ("step")), e->getBoolAttribute ("muted") };
+    for (const auto* e : xml.getChildWithTagNameIterator ("Wire"))
+    {
+        if (patch.wireCount >= maxWires)
+            break;
+        Wire w;
+        w.softX = number (*e, "softX", -1.0f, 1.0f, 0.0f);
+        w.softY = number (*e, "softY", -1.0f, 1.0f, -0.5f);
+        w.loudX = number (*e, "loudX", -1.0f, 1.0f, 0.0f);
+        w.loudY = number (*e, "loudY", -1.0f, 1.0f, 0.5f);
+        w.pitch = juce::jlimit (-24, 24, e->getIntAttribute ("pitch"));
+        w.chance = number (*e, "chance", 0.0f, 1.0f, 1.0f);
+        w.stretch = number (*e, "stretch", -2.0f, 2.0f, 0.0f);
+        w.direction = (Direction) juce::jmax (0, directionIds.indexOf (e->getStringAttribute ("direction")));
+        if (w.length() >= shortestWire * 0.99f)
+            patch.wires[(size_t) patch.wireCount++] = w;
+    }
+    return patch;
+}
+
+} // namespace fd17

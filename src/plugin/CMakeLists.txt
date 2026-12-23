@@ -15,6 +15,7 @@ set(FD17_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Controls.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Field.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Library.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Panes.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Parameters.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Processor.cpp

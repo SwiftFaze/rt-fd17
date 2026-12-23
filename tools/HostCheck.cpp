@@ -219,7 +219,7 @@ void checkHosted (const juce::File& file)
 // Edits of every kind while it plays.
 void checkEdits()
 {
-    Processor processor;
+    Processor processor (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("fd17-none"));
     Host host (processor, 256);
     fd17::Rng rng (4);
     for (int i = 0; i < 3000; ++i)
@@ -269,14 +269,137 @@ void animate (Host& host, fd17::Panel& panel, int frames)
     panel.refresh();
 }
 
-void checkWindow (const juce::File& folder)
+// Rolls, history, locks, landing, favourites and what's saved.
+void checkRolls (const juce::File& scratch)
 {
-    Processor processor;
+    using namespace fd17;
+    Processor processor (scratch);
+    Host host (processor, 512);
+    const auto first = processor.shownPatch();
+    std::vector<Patch> rolled;
+    for (int i = 0; i < 40; ++i)
+    {
+        processor.roll();
+        rolled.push_back (processor.shownPatch());
+        host.play (40);
+    }
+    const auto bars = host.now / (samplesPerStep * 16.0);
+    check (host.count (true) > 4 * bars && host.count (true) < 32 * bars, "40 rolls played " + juce::String (host.count (true) / bars, 1) + " notes a bar, inside the density range");
+    for (int i = 0; i < 39; ++i)
+        processor.goBack();
+    check (processor.shownPatch() == rolled.front() && processor.canGoBack(), "Back goes through them");
+    processor.goBack();
+    check (processor.shownPatch() == first && ! processor.canGoBack(), "to the start");
+    processor.goForward();
+    check (processor.shownPatch() == rolled.front(), "and Forward returns");
+    processor.reset();
+    check (processor.shownPatch() == startingPatch(), "Reset starts over");
+    processor.goBack();
+    check (processor.shownPatch() == rolled.front(), "and Back undoes it");
+
+    processor.setLocked (Section::Wires, true);
+    const auto wires = processor.shownPatch().wires;
+    processor.roll();
+    check (processor.shownPatch().wires == wires && processor.shownPatch() != rolled.front(), "locked wires stay through a roll");
+    processor.setLocked (Section::Motion, true);
+    processor.setLocked (Section::Pitch, true);
+    const auto before = processor.shownPatch();
+    processor.roll();
+    check (! processor.canRoll() && processor.shownPatch() == before, "with everything locked, Random does nothing");
+    for (const auto s : { Section::Wires, Section::Motion, Section::Pitch })
+        processor.setLocked (s, false);
+
+    const auto length = processor.parameters().getRawParameterValue (id::length);
+    const auto was = length->load();
+    auto changed = false;
+    for (int i = 0; i < 10; ++i)
+    {
+        processor.rollOwn (Section::Notes);
+        changed = changed || length->load() != was;
+    }
+    check (changed && processor.shownPatch() == before, "the NOTES dice changes only the note controls");
+
+    processor.library.toggleFavourite (before);
+    check (Library (scratch).isFavourite (before), "a favourite is kept for every copy");
+    processor.library.toggleFavourite (before);
+    check (! processor.library.isFavourite (before), "and can be taken out again");
+
+    // Landing on the bar: the old sound plays until then.
+    {
+        Processor p (scratch), other (scratch);
+        p.setLanding (Landing::Bar);
+        Host a (p, 512), b (other, 512);
+        a.play (20);
+        b.play (20);
+        p.roll();
+        const auto barAt = samplesPerStep * 16.0;
+        while (a.now + 512 < (juce::int64) barAt)
+        {
+            a.play (1);
+            b.play (1);
+        }
+        check (p.isLanding() && a.notes() == b.notes(), "a roll set to land on the bar leaves the old sound playing until it");
+        a.play (2);
+        check (! p.isLanding(), "and lands on it");
+        a.head.playing = false;
+        a.play (2);
+        check (a.nothingSounding(), "with nothing left sounding");
+    }
+    // Automation: the same rolls on every render.
+    {
+        juce::String renders[2];
+        for (auto& notes : renders)
+        {
+            Processor p (scratch);
+            auto* random = p.parameters().getParameter (id::random);
+            Host h (p, 512);
+            for (int bar = 0; bar < 6; ++bar)
+            {
+                random->setValueNotifyingHost (1.0f);
+                h.play (40);
+                random->setValueNotifyingHost (0.0f);
+                h.play (120);
+            }
+            notes = h.notes();
+            check (p.shownPatch().number >= 0, "an automated roll shows in the window");
+            h.head.playing = false;
+            h.play (1);
+            h.head.playing = true;
+            h.head.samples = 0;
+            h.play (1);
+            check (p.shownPatch() == startingPatch(), "and is gone when playback starts again");
+        }
+        check (renders[0].isNotEmpty() && renders[0] == renders[1], "automated Random plays the same notes on every render");
+    }
+    // Saving.
+    processor.setLocked (Section::Wires, true);
+    processor.setDensity ({ 7, 21 });
+    processor.setLanding (Landing::Beat);
+    juce::MemoryBlock saved;
+    processor.getStateInformation (saved);
+    Processor reopened (scratch);
+    reopened.setStateInformation (saved.getData(), (int) saved.getSize());
+    check (reopened.shownPatch() == processor.shownPatch() && reopened.locks().on == processor.locks().on
+               && reopened.density().least == 7 && reopened.density().most == 21 && reopened.landing() == Landing::Beat,
+           "the sound, locks, density and landing are saved");
+}
+
+void checkWindow (const juce::File& folder, const juce::File& scratch)
+{
+    Processor processor (scratch);
     const std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());
     auto& panel = dynamic_cast<fd17::Editor&> (*editor).panel;
     Host host (processor, 512);
     animate (host, panel, 120);
     screenshot (*editor, folder.getChildFile ("ui-start.png"));
+    processor.setLocked (fd17::Section::Motion, true);
+    processor.setLocked (fd17::Section::Motion, false);
+    for (int i = 0; i < 4; ++i)
+    {
+        processor.roll();
+        animate (host, panel, 90);
+        screenshot (*editor, folder.getChildFile ("ui-roll-" + juce::String (i + 1) + ".png"));
+    }
 }
 
 } // namespace
@@ -294,7 +417,10 @@ int main (int argc, char* argv[])
     output.createDirectory();
     checkHosted (here.getChildFile (juce::String (argv[1])));
     checkEdits();
-    checkWindow (output);
+    const auto scratch = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("fd17-hostcheck", {}, false);
+    checkRolls (scratch);
+    checkWindow (output, scratch);
+    scratch.deleteRecursively();
     std::cout << (failures == 0 ? juce::String ("all checks passed") : juce::String (failures) + " checks failed") << std::endl;
     return failures;
 }

@@ -12,6 +12,7 @@ Field::Field (Processor& p)
 {
     setTitle ("Field");
     setOpaque (true);
+    drawn = p.shownPatch();
 }
 
 juce::Point<float> Field::toScreen (float x, float y) const
@@ -48,6 +49,8 @@ void Field::setLitNode (int node) { litNode = node; }
 
 void Field::advance (double seconds)
 {
+    if (! processor.isLanding())
+        drawn = processor.shownPatch();
     const auto& shown = processor.display();
     head = (head + 1) % trailLength;
     filled = juce::jmin (trailLength, filled + 1);
@@ -71,7 +74,7 @@ void Field::advance (double seconds)
 
 void Field::paintWire (juce::Graphics& g, const Palette& p, const Wire& w, int index)
 {
-    const auto soft = toScreen (w.softX, w.softY), loud = toScreen (w.loudX, w.loudY);
+    const auto soft = toScreen (w.softX, w.softY), loud = soft + (toScreen (w.loudX, w.loudY) - soft) * juce::jmax (0.001f, grow);
     const auto length = juce::jmax (1.0f, soft.getDistanceFrom (loud));
     const auto along = (loud - soft) / length;
     const juce::Point<float> across { -along.y, along.x };
@@ -114,7 +117,7 @@ void Field::paintWire (juce::Graphics& g, const Palette& p, const Wire& w, int i
     }
 
     // What it adds, past the loud end.
-    if (w.pitch != 0)
+    if (w.pitch != 0 && grow >= 1.0f)
     {
         g.setColour (isPicked ? p.cyan : p.dim);
         g.setFont (font (Face::Mono, 11.0f));
@@ -188,7 +191,7 @@ void Field::paintNodes (juce::Graphics& g, const Palette& p, const Patch& patch)
 void Field::paint (juce::Graphics& g)
 {
     const auto& p = paletteOf (*this);
-    const auto patch = processor.shownPatch();
+    const auto& patch = drawn;
     g.fillAll (p.sunk);
     g.setColour (p.line.withMultipliedAlpha (0.7f));
     for (const auto at : { -0.5f, 0.0f, 0.5f })

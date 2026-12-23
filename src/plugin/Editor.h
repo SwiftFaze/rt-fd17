@@ -5,6 +5,51 @@
 namespace fd17
 {
 
+// The red spine down the left side. All of it is the Random button. Held down it turns
+// ink with red letters. After a roll, RANDOM spins like a slot reel and its letters land
+// one by one, from R to M.
+class Obi : public juce::Button
+{
+public:
+    Obi();
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+    void mouseEnter (const juce::MouseEvent&) override;
+    void setRoll (double elapsedMs); // since the roll; past the end, at rest
+    std::function<void()> onEnter;
+
+private:
+    double roll = 1.0e9;
+};
+
+// The caution chevrons at its foot, which switch between dark and light. They crawl
+// while the mouse is over them.
+class Chevrons : public juce::Button,
+                 private juce::Timer
+{
+public:
+    Chevrons();
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+    void mouseEnter (const juce::MouseEvent&) override;
+    void crawl() { startTimerHz (60); }   // the obi is under the mouse: crawl with it
+    std::function<bool()> crawlWhile;    // and keep crawling while this says so
+
+private:
+    void timerCallback() override;
+    float offset = 0.0f, speed = 0.0f;
+};
+
+// How few and how many notes a bar Random aims for.
+class DensityDial : public Dial
+{
+public:
+    DensityDial (Processor&, bool most);
+    void refresh();
+
+private:
+    Processor& processor;
+    const bool most;
+};
+
 // Over the field and the shelves while the host has the plugin switched off. Clicks go
 // through: it can still be edited.
 class SwitchedOff : public juce::Component
@@ -27,16 +72,50 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
+    void setLight (bool);
+    void showRollAt (double ms); // for the host check: the roll, frozen that long after the press
     Field field;
 
 private:
     void timerCallback() override { refresh(); }
+
+    // The roll: the obi's reel, the number rolling like an odometer and the wires drawing
+    // themselves in. It starts when the roll lands.
+    static constexpr double rollLength = 700.0;
+    void roll();
+    void startRoll();
+    void rollFrame();
+    double sinceRoll() const;
+    struct Frames : juce::Timer
+    {
+        std::function<void()> tick;
+        void timerCallback() override { tick(); }
+    };
+    Frames rollFrames;
+    double rollStarted = -1.0, frozenRoll = -1.0;
+    bool rollQueued = false;
+
+    // A section's dice and lock.
+    struct SectionButtons
+    {
+        SectionButtons (const juce::String& what);
+        juce::String what;
+        IconButton dice, lock;
+    };
+    std::array<SectionButtons, numSections> sections { SectionButtons { "motion" }, SectionButtons { "wires" }, SectionButtons { "pitches, scale and root" }, SectionButtons { "notes" } };
+    void showFavourites();
     void showScales();
     void showRoots();
 
     Processor& processor;
     Look look;
+    juce::Image texture;
+    Patch shown;
+    bool shownIsFavourite = false;
 
+    Obi obi;
+    Chevrons chevrons;
+    IconButton back, forward, star, list, reset;
     HostDial transpose, speed;
     OutlineButton run;
     juce::ButtonParameterAttachment runAttachment;
@@ -47,6 +126,8 @@ private:
     HostDial quantize, strength, length, motion, velocityMin, velocityMax;
     LfoPane x, y;
     PatchDial nodes;
+    DensityDial fewest, most;
+    Segments landing;
 
     SwitchedOff switchedOff;
     juce::TooltipWindow tooltips { this, 900 };

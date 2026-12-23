@@ -1,205 +1,569 @@
-// Tests for the note generator. No framework: each TEST registers itself, CHECK records a
-// failure and carries on, and the exit code is the number of failed checks.
+// Tests for the note engine.
 
-#include "dsp/TestPattern.h"
+#include "Harness.h"
+#include "dsp/Engine.h"
+#include "dsp/Rng.h"
 
-#include <cmath>
-#include <cstdio>
-#include <functional>
-#include <string>
-#include <vector>
+#include <chrono>
+#include <map>
 
 using namespace fd17;
 
 namespace
 {
 
-struct Test { std::string name; std::function<void()> body; };
-std::vector<Test>& registry() { static std::vector<Test> tests; return tests; }
-int failures = 0;
-struct Registrar { Registrar (const char* n, std::function<void()> f) { registry().push_back ({ n, std::move (f) }); } };
-
-#define TEST(id, description) static void id(); static Registrar reg_##id (description, id); static void id()
-#define CHECK(cond) do { if (! (cond)) { ++failures; std::printf ("    FAILED line %d: %s\n", __LINE__, #cond); } } while (false)
-
 constexpr double sr = 48000.0;
 
-struct Heard { long long sample; bool on; int channel; };
+struct Heard
+{
+    long long sample; bool on; int pitch, velocity, node; long long length;
+    bool operator== (const Heard& o) const { return sample == o.sample && on == o.on && pitch == o.pitch && velocity == o.velocity && node == o.node; }
+};
 
-// Plays a pattern in blocks and keeps what it sent, in samples since the start.
 struct Player
 {
-    TestPattern pattern;
+    Engine engine;
+    Patch patch = startingPatch();
+    Settings settings;
     std::vector<Heard> heard;
     long long now = 0;
-    double ppq = 0.0, bpm = 140.0;
-    bool playing = true, run = false, alternate = false;
+    double ppq = 0.0, bpm = 120.0; // 24,000 samples a beat
+    bool playing = true;
 
+    Player() { engine.prepare (sr); }
     double beatsPerSample() const { return bpm / (60.0 * sr); }
-    TestPattern::Emit emit() { return [this] (const NoteEvent& e) { heard.push_back ({ now + e.sample, e.on, e.channel }); }; }
-    void block (int n)
+    void keep()
     {
-        pattern.process ({ ppq, bpm, playing }, run, alternate, sr, n, emit());
+        for (int i = 0; i < engine.numEvents(); ++i)
+        {
+            const auto& e = engine.events()[i];
+            heard.push_back ({ now + e.sample, e.on, e.pitch, e.velocity, e.node, e.length });
+        }
+    }
+    void block (int n, std::vector<NoteIn> notes = {})
+    {
+        engine.process ({ ppq, bpm, playing }, settings, patch, notes.data(), (int) notes.size(), n);
+        keep();
         now += n;
         if (playing)
             ppq += n * beatsPerSample();
     }
-    void play (long long samples, int size)
+    void play (double beats, int size = 512)
     {
-        while (samples > 0)
+        for (auto left = (long long) std::llround (beats / beatsPerSample()); left > 0;)
         {
-            const auto n = (int) std::min<long long> (samples, size);
+            const auto n = (int) std::min<long long> (left, size);
             block (n);
-            samples -= n;
+            left -= n;
         }
     }
-    std::vector<long long> starts() const
+    void stop() { playing = false; settings.run = false; block (64); }
+    std::vector<Heard> ons() const
     {
-        std::vector<long long> s;
+        std::vector<Heard> v;
         for (const auto& h : heard)
             if (h.on)
-                s.push_back (h.sample);
-        return s;
+                v.push_back (h);
+        return v;
     }
-    // Every start has an end before the next start, and nothing is left sounding.
-    bool paired() const
+    bool paired() const // each on has its own off, and none is left
     {
-        auto on = false;
+        std::map<int, bool> on;
         for (const auto& h : heard)
         {
-            if (h.on == on)
+            if (on[h.pitch] == h.on)
                 return false;
-            on = h.on;
+            on[h.pitch] = h.on;
         }
-        return ! on;
+        for (const auto& [pitch, is] : on)
+            if (is)
+                return false;
+        return true;
+    }
+    bool inOrder() const
+    {
+        for (size_t i = 1; i < heard.size(); ++i)
+            if (heard[i].sample < heard[i - 1].sample)
+                return false;
+        return true;
     }
 };
 
+// One node going side to side once every four beats, across one upright wire in the middle.
+Player pendulum()
+{
+    Player p;
+    p.patch = {};
+    p.patch.nodeCount = 1;
+    p.patch.x.freq = freqOfCycle (8); // 4 beats
+    p.patch.x.wave = Wave::Triangle;
+    p.patch.x.phase = p.patch.y.phase = 0.0f;
+    p.patch.x.amp = 1.0f;
+    p.patch.y.amp = 0.0f; // stays level
+    p.patch.wireCount = 1;
+    p.patch.wires[0].softX = p.patch.wires[0].loudX = 0.5f; // reached at beat 0.5 and again at 1.5
+    p.settings.grid = 0.0;
+    return p;
+}
+
+Patch randomPatch (Rng& rng)
+{
+    Patch p;
+    p.number = rng.range (0, 9999);
+    p.nodeCount = rng.range (1, maxNodes);
+    for (auto* lfo : { &p.x, &p.y })
+        *lfo = { rng.range (0, 1) ? Wave::Sine : Wave::Triangle, rng.range (0, 3) != 0, rng.uniform(), rng.uniform(), rng.uniform(), rng.uniform() };
+    p.scale = rng.range (0, (int) scales.size() - 1);
+    p.root = rng.range (24, 96);
+    for (auto& n : p.nodes)
+        n = { rng.range (-24, 24), rng.range (0, 9) == 0 };
+    p.wireCount = rng.range (0, maxWires);
+    for (auto& w : p.wires)
+        w = { rng.bipolar(), rng.bipolar(), rng.bipolar(), rng.bipolar(), rng.range (-24, 24), rng.uniform(), rng.bipolar() * 2.0f, (Direction) rng.range (0, 2) };
+    return p;
+}
+
+//== Scales
+
+TEST (scaleSteps, "steps of a scale, up, down and across octaves")
+{
+    CHECK (stepToSemitones (0, 0) == 0 && stepToSemitones (0, 1) == 3 && stepToSemitones (0, 5) == 12);
+    CHECK (stepToSemitones (0, -1) == -2 && stepToSemitones (0, -5) == -12 && stepToSemitones (0, -6) == -14);
+    for (int s = 0; s < (int) scales.size(); ++s)
+    {
+        CHECK (stepToSemitones (s, highestStep (s)) == 24 && stepToSemitones (s, -highestStep (s)) == -24);
+        for (int step = -highestStep (s); step < highestStep (s); ++step)
+        {
+            CHECK (stepToSemitones (s, step) < stepToSemitones (s, step + 1));
+            CHECK (snapToScale (s, stepToSemitones (s, step)) == stepToSemitones (s, step));
+        }
+    }
+}
+
+TEST (scaleSnap, "snapping takes the nearest note, and goes down when it's halfway")
+{
+    CHECK (snapToScale (3, 1) == 0); // major: C# is between C and D
+    CHECK (snapToScale (0, 1) == 0 && snapToScale (0, 2) == 3 && snapToScale (0, -1) == -2);
+    CHECK (snapToScale (0, 6) == 5);
+    for (int v = -30; v <= 30; ++v)
+        CHECK (snapToScale (11, v) == v); // chromatic
+    CHECK (foldToMidi (130) == 118 && foldToMidi (-1) == 11 && foldToMidi (127) == 127);
+}
+
+//== Motion
+
+TEST (waves, "both waves start at zero, peak at a quarter and are the same each cycle")
+{
+    for (const auto w : { Wave::Sine, Wave::Triangle })
+    {
+        CHECK (std::abs (waveAt (w, 0.0)) < 1e-9 && std::abs (waveAt (w, 0.25) - 1.0) < 1e-9 && std::abs (waveAt (w, 0.75) + 1.0) < 1e-9);
+        CHECK (std::abs (waveAt (w, 7.3) - waveAt (w, 0.3)) < 1e-9 && std::abs (waveAt (w, -0.7) - waveAt (w, 0.3)) < 1e-9);
+    }
+}
+
+TEST (freqCarriesOn, "changing a speed leaves every node where it is, however late in the song")
+{
+    auto p = startingPatch();
+    p.x.variation = 0.5f;
+    Motion m;
+    m.restart (p, 1.0, 120.0);
+    const auto far = 4003.7;
+    std::array<Point, maxNodes> before;
+    for (int i = 0; i < maxNodes; ++i)
+        before[(size_t) i] = m.at (p, i, far);
+    p.x.freq = 0.8f;
+    p.y.sync = false;
+    p.x.variation = 0.9f;
+    m.update (p, 2.5, 131.0, far);
+    for (int i = 0; i < maxNodes; ++i)
+    {
+        const auto now = m.at (p, i, far);
+        CHECK (std::abs (now.x - before[(size_t) i].x) < 1e-6 && std::abs (now.y - before[(size_t) i].y) < 1e-6);
+    }
+}
+
+//== Crossings
+
+TEST (crossings, "a wire is hit along its length and nowhere else")
+{
+    Wire w;
+    w.softX = w.loudX = 0.0f;
+    w.softY = -0.5f;
+    w.loudY = 0.5f;
+    auto c = crossing ({ -0.1, 0.25 }, { 0.3, 0.25 }, w);
+    CHECK (c.hit && std::abs (c.when - 0.25) < 1e-9 && std::abs (c.where - 0.75) < 1e-9);
+    CHECK (! crossing ({ -0.1, 0.6 }, { 0.3, 0.6 }, w).hit);   // past the loud end
+    CHECK (! crossing ({ -0.1, -0.6 }, { 0.3, -0.6 }, w).hit); // past the soft end
+    CHECK (! crossing ({ 0.1, 0.0 }, { 0.3, 0.0 }, w).hit);    // stops short
+    CHECK (! crossing ({ 0.0, -0.4 }, { 0.0, 0.4 }, w).hit);   // along it
+    const auto there = crossing ({ -0.1, 0.0 }, { 0.0, 0.0 }, w).hit, on = crossing ({ 0.0, 0.0 }, { 0.1, 0.0 }, w).hit;
+    CHECK (there != on); // landing exactly on it counts once
+}
+
+TEST (oneWay, "a one-way wire is hit from one side only")
+{
+    Wire w;
+    const auto right = crossing ({ -0.1, 0.0 }, { 0.1, 0.0 }, w), left = crossing ({ 0.1, 0.0 }, { -0.1, 0.0 }, w);
+    CHECK (right.hit && left.hit && right.forward != left.forward);
+    for (const auto d : { Direction::Forward, Direction::Backward })
+    {
+        w.direction = d;
+        const auto a = crossing ({ -0.1, 0.0 }, { 0.1, 0.0 }, w).hit, b = crossing ({ 0.1, 0.0 }, { -0.1, 0.0 }, w).hit;
+        CHECK (a != b && a == ((d == Direction::Forward) == right.forward));
+    }
+}
+
+//== Notes
+
+TEST (onTheSample, "without Quantize a note sounds when the wire is hit")
+{
+    auto p = pendulum();
+    p.play (8.0);
+    const auto ons = p.ons();
+    CHECK (ons.size() == 4);
+    if (ons.size() != 4)
+        return;
+    const long long expected[] { 12000, 36000, 108000, 132000 };
+    for (size_t i = 0; i < 4; ++i)
+        CHECK (std::abs (ons[i].sample - expected[i]) <= 1);
+    CHECK (ons[0].velocity == 75); // the middle of 30 to 120
+    p.stop();
+    CHECK (p.paired());
+}
+
+TEST (velocity, "where a wire is hit sets the velocity, and swapped limits still work")
+{
+    auto p = pendulum();
+    p.patch.wires[0].softY = 0.0f; // hit right at the soft end
+    p.patch.wires[0].loudY = 0.8f;
+    p.play (1.0);
+    p.patch.wires[0].softY = -0.8f;
+    p.patch.wires[0].loudY = 0.0f;
+    p.settings.velocityMin = 120;
+    p.settings.velocityMax = 30;
+    p.play (1.0);
+    CHECK (p.ons().size() == 2 && p.ons()[0].velocity == 30 && p.ons()[1].velocity == 120);
+}
+
+TEST (quantize, "Quantize waits for the grid line, and Strength says how much of the way")
+{
+    for (const auto strength : { 0.0f, 0.5f, 1.0f })
+    {
+        auto p = pendulum();
+        p.patch.wires[0].softX = p.patch.wires[0].loudX = 0.6f; // at beat 0.6
+        p.settings.grid = 0.25;
+        p.settings.strength = strength;
+        p.play (1.0);
+        CHECK (p.ons().size() == 1);
+        if (! p.ons().empty())
+            CHECK (std::abs (p.ons()[0].sample - (long long) std::llround ((0.6 + strength * 0.15) * 24000.0)) <= 1);
+    }
+}
+
+TEST (oncePerStep, "a node plays once in each step of the grid")
+{
+    auto p = pendulum();
+    p.patch.wireCount = 3;
+    for (int w = 0; w < 3; ++w)
+        p.patch.wires[(size_t) w].softX = p.patch.wires[(size_t) w].loudX = 0.51f + 0.05f * (float) w;
+    p.play (1.0);
+    CHECK (p.ons().size() == 3);
+    auto q = pendulum();
+    q.patch = p.patch;
+    q.settings.grid = 0.25;
+    q.play (1.0);
+    CHECK (q.ons().size() == 1);
+}
+
+TEST (chance, "Chance drops notes, the same ones each time")
+{
+    size_t counts[3];
+    int i = 0;
+    for (const auto chance : { 0.0f, 0.5f, 1.0f })
+    {
+        std::vector<Heard> first;
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            auto p = pendulum();
+            p.patch.wires[0].chance = chance;
+            p.play (1600.0, 2048);
+            if (pass == 0)
+                first = p.heard;
+            else
+                CHECK (first == p.heard);
+            counts[i] = p.ons().size();
+        }
+        ++i;
+    }
+    CHECK (counts[0] == 0 && counts[2] == 800);
+    CHECK (counts[1] > 340 && counts[1] < 460);
+}
+
+TEST (lengths, "Length, the wire and Motion set how long a note lasts")
+{
+    const auto lengthOf = [] (float stretch, float motion, int cycle)
+    {
+        auto p = pendulum();
+        p.patch.wires[0].stretch = stretch;
+        p.settings.motion = motion;
+        p.patch.x.freq = freqOfCycle (cycle);
+        p.play (16.0);
+        return p.ons().empty() ? 0LL : p.ons()[0].length;
+    };
+    CHECK (lengthOf (0.0f, 0.0f, 8) == 6000);
+    CHECK (lengthOf (1.0f, 0.0f, 8) == 12000 && lengthOf (-2.0f, 0.0f, 8) == 1500);
+    CHECK (lengthOf (0.0f, 1.0f, 8) == 3600); // one unit a beat, against the usual 0.6
+    CHECK (lengthOf (0.0f, 1.0f, 5) > lengthOf (0.0f, 1.0f, 8));
+    CHECK (lengthOf (0.0f, 0.0f, 5) == 6000);
+}
+
+TEST (samePitch, "two nodes on one pitch at once make one note, the louder")
+{
+    auto p = pendulum();
+    p.patch.wireCount = 2;
+    p.patch.nodeCount = 2; // both nodes in the same place
+    p.patch.wires[0].softY = -0.8f;
+    p.patch.wires[0].loudY = 0.8f;
+    p.patch.wireCount = 1;
+    p.play (1.0);
+    CHECK (p.ons().size() == 1);
+    auto q = pendulum();
+    q.patch.wires[0].stretch = 2.0f;
+    q.settings.length = 4.0; // still sounding when the next comes
+    q.play (12.0);
+    q.stop();
+    CHECK (q.ons().size() == 6 && q.paired() && q.inOrder());
+}
+
+TEST (muted, "a muted node plays nothing")
+{
+    auto p = pendulum();
+    p.patch.nodes[0].muted = true;
+    p.play (8.0);
+    CHECK (p.heard.empty());
+}
+
+TEST (pitches, "the wire's pitch is added and brought back into the scale")
+{
+    auto p = pendulum();
+    p.patch.nodes[0].step = 1;     // Eb
+    p.patch.wires[0].pitch = 12;
+    p.settings.transpose = 2;
+    p.play (1.0);
+    CHECK (p.ons().size() == 1 && p.ons()[0].pitch == 77);
+    auto q = pendulum();
+    q.patch.wires[0].pitch = 4;    // E isn't in C minor pentatonic
+    q.play (1.0);
+    CHECK (q.ons().size() == 1 && q.ons()[0].pitch == 63);
+}
+
+//== Notes in
+
+TEST (latch, "a note in moves everything, stays, and is forgotten on stop and start")
+{
+    auto p = pendulum();
+    p.block (512, { { 100, 62 } });
+    p.play (1.9);
+    CHECK (p.ons().size() == 2 && p.ons()[0].pitch == 62 && p.ons()[1].pitch == 62);
+    p.playing = false;
+    p.block (512);
+    p.ppq = 0.0;
+    p.playing = true;
+    p.heard.clear();
+    p.play (1.0);
+    CHECK (p.ons().size() == 1 && p.ons()[0].pitch == 60);
+}
+
+TEST (latchOnTheLine, "a key change on the bar line applies to notes snapped to that line")
+{
+    auto p = pendulum();
+    p.settings.grid = 1.0; // hit at 0.5, sounds at 1
+    p.play (0.9999, 24000);
+    const auto left = (int) (24000 - p.now);
+    p.block (512, { { left, 65 } });
+    CHECK (p.ons().size() == 1 && p.ons()[0].sample == 24000 && p.ons()[0].pitch == 65);
+}
+
+//== The song
+
 TEST (blockSizes, "the same notes to the sample at any block size")
 {
-    std::vector<std::vector<long long>> all;
-    for (const auto size : { 1, 64, 441, 512, 2048 })
+    std::vector<Heard> first;
+    for (const auto size : { 64, 1, 441, 512, 2048 })
     {
         Player p;
-        p.play (200000, size);
-        all.push_back (p.starts());
-    }
-    CHECK (all[0].size() == 39); // 200,000 samples is 9.72 beats
-    for (const auto& starts : all)
-        CHECK (starts == all[0]);
-}
-
-TEST (onGrid, "notes start on the first sample of each sixteenth")
-{
-    Player p;
-    p.play (200000, 512);
-    const auto starts = p.starts();
-    for (size_t i = 0; i < starts.size(); ++i)
-        CHECK (starts[i] == (long long) std::ceil ((double) i * 0.25 / p.beatsPerSample() - 1.0e-4));
-}
-
-TEST (stops, "stopping ends the note at once and sends nothing more")
-{
-    Player p;
-    p.play (600, 512);
-    CHECK (p.heard.size() == 1);
-    p.playing = false;
-    p.play (50000, 512);
-    CHECK (p.heard.size() == 2);
-    CHECK (p.paired());
-    CHECK (p.heard.back().sample == 600);
-}
-
-TEST (loops, "a one-bar loop plays sixteen evenly spaced notes each pass")
-{
-    Player p;
-    const auto barSamples = 4.0 / p.beatsPerSample();
-    for (int pass = 0; pass < 20; ++pass)
-        while (p.ppq < 4.0)
+        p.patch.wires[0].chance = 0.7f;
+        p.patch.x.variation = 0.6f;
+        p.bpm = 137.0;
+        p.play (24.0, size);
+        p.stop();
+        if (first.empty())
+            first = p.heard;
+        CHECK (p.heard.size() > 40);
+        CHECK (p.ons().size() == (size_t) std::count_if (first.begin(), first.end(), [] (const Heard& h) { return h.on; }));
+        size_t i = 0;
+        for (const auto& h : first)
         {
-            const auto left = (long long) std::ceil ((4.0 - p.ppq) / p.beatsPerSample() - 1.0e-6);
-            p.block ((int) std::min<long long> (512, left));
-            if (p.ppq >= 4.0 - 1.0e-9)
-            {
-                p.ppq = std::max (0.0, p.ppq - 4.0); // starts again part of a sample in
+            if (i >= p.heard.size())
                 break;
-            }
+            const auto& o = p.heard[i++];
+            CHECK (h.on == o.on && h.pitch == o.pitch && std::abs (h.sample - o.sample) <= 1);
         }
-    const auto fullPasses = p.now / barSamples;
-    CHECK (std::abs ((double) p.starts().size() - fullPasses * 16.0) <= 1.0);
-    const auto starts = p.starts();
-    for (size_t i = 1; i < starts.size(); ++i)
-        CHECK (std::abs ((double) (starts[i] - starts[i - 1]) - barSamples / 16.0) <= 2.0);
+    }
 }
 
-TEST (jumps, "a jump in the song never leaves a note without an end")
+TEST (startAnywhere, "starting at bar 17 gives what playing through it gave")
+{
+    Player through, from;
+    through.patch.y.variation = from.patch.y.variation = 0.4f;
+    through.play (80.0);
+    from.ppq = 64.0;
+    from.play (16.0);
+    std::vector<std::pair<long long, int>> a, b;
+    for (const auto& h : through.ons())
+        if (h.sample >= 68 * 24000)
+            a.push_back ({ h.sample - 64 * 24000, h.pitch });
+    for (const auto& h : from.ons())
+        if (h.sample >= 4 * 24000)
+            b.push_back ({ h.sample, h.pitch });
+    CHECK (a.size() > 10 && a == b);
+}
+
+TEST (loops, "each pass of a loop plays the same notes, those on the loop point included")
 {
     Player p;
+    p.patch.x.freq = freqOfCycle (8);
+    p.patch.y.freq = freqOfCycle (8);
+    std::vector<size_t> perPass;
+    for (int pass = 0; pass < 6; ++pass)
+    {
+        const auto before = p.ons().size();
+        p.ppq = 0.0;
+        p.play (4.0);
+        perPass.push_back (p.ons().size() - before);
+    }
+    for (size_t i = 2; i < perPass.size(); ++i)
+        CHECK (perPass[i] == perPass[1] && perPass[1] > 4);
+    p.stop();
+    CHECK (p.paired());
+}
+
+TEST (runs, "Run carries on from where the song stopped, and off is silent")
+{
+    Player p;
+    p.settings.run = true;
+    p.play (8.0);
+    p.playing = false;
+    const auto before = p.ons().size();
+    for (int i = 0; i < 400; ++i)
+        p.block (512);
+    CHECK (p.ons().size() > before + 10);
+    p.stop();
+    const auto after = p.heard.size();
+    CHECK (p.paired());
+    p.play (8.0);
+    CHECK (p.heard.size() == after);
+}
+
+TEST (newSound, "a new sound drops waiting notes, and what sounds finishes")
+{
+    auto p = pendulum();
+    p.settings.grid = 1.0;
+    p.play (0.75); // hit, and waiting for beat 1
+    p.engine.newPatch();
+    p.patch.wireCount = 0;
+    p.play (4.0);
+    CHECK (p.heard.empty());
+    auto q = pendulum();
+    q.settings.length = 1.0;
+    q.play (0.75);
+    q.engine.newPatch();
+    q.patch.wireCount = 0;
+    q.play (4.0);
+    CHECK (q.heard.size() == 2 && q.paired() && q.heard[1].sample - q.heard[0].sample == 24000);
+}
+
+TEST (anything, "1,000 random patches, stopped, looped and changed at random, leave nothing sounding")
+{
+    Rng rng (99);
+    const double grids[] { 0.0, 0.25, 1.0 / 6.0, 1.0 };
+    size_t notes = 0;
+    for (int i = 0; i < 1000; ++i)
+    {
+        Player p;
+        p.patch = randomPatch (rng);
+        p.bpm = 60.0 + rng.uniform() * 140.0;
+        for (int b = 0; b < 60; ++b)
+        {
+            if (rng.range (0, 9) == 0)
+                p.ppq = rng.uniform() * 64.0;
+            if (rng.range (0, 14) == 0)
+                p.playing = ! p.playing;
+            if (rng.range (0, 14) == 0)
+                p.settings.run = ! p.settings.run;
+            if (rng.range (0, 9) == 0)
+                p.settings.grid = grids[rng.range (0, 3)];
+            if (rng.range (0, 9) == 0)
+            {
+                p.patch = randomPatch (rng);
+                p.engine.newPatch();
+            }
+            if (rng.range (0, 9) == 0)
+                p.settings.speed = 0.25 + rng.uniform() * 3.75;
+            p.settings.motion = rng.uniform();
+            p.block (rng.range (1, 4096), { { 0, rng.range (0, 127) } });
+        }
+        p.stop();
+        notes += p.ons().size();
+        CHECK (p.paired());
+        CHECK (p.inOrder());
+        for (const auto& h : p.heard)
+            CHECK (h.pitch >= 0 && h.pitch <= 127 && (! h.on || (h.velocity >= 1 && h.velocity <= 127)));
+    }
+    CHECK (notes > 10000);
+}
+
+TEST (allocates, "playing never allocates")
+{
+    Player p;
+    p.patch.nodeCount = maxNodes;
+    const NoteIn note { 3, 64 };
+    allocations = 0;
+    countAllocations = true;
     for (int i = 0; i < 500; ++i)
     {
-        p.block (512);
-        if (i % 7 == 3)
-            p.ppq = (double) ((i * 37) % 64) + 0.13;
+        p.engine.process ({ i * 512 * p.beatsPerSample(), 120.0, i % 90 != 0 }, p.settings, p.patch, &note, i % 50 == 0 ? 1 : 0, 512);
+        if (i % 100 == 0)
+            p.engine.newPatch();
     }
-    p.playing = false;
-    p.block (512);
-    CHECK (p.starts().size() > 20);
-    CHECK (p.paired());
+    countAllocations = false;
+    CHECK (allocations == 0);
 }
 
-TEST (runs, "Run keeps it going while the song is stopped, and off ends it")
+TEST (speed, "the busiest patch takes under 1% of a core")
 {
+    Rng rng (5);
     Player p;
-    p.playing = false;
-    p.play (50000, 512);
-    CHECK (p.heard.empty());
-    p.run = true;
-    p.play (48000, 512); // 2.33 beats
-    CHECK (p.starts().size() == 10);
-    p.run = false;
-    p.block (512);
-    CHECK (p.paired());
-}
-
-TEST (carriesOn, "with Run on, stopping the song doesn't break the rhythm")
-{
-    Player p;
-    p.run = true;
-    p.play (50000, 512);
-    p.playing = false;
-    p.play (50000, 512);
-    const auto starts = p.starts();
-    CHECK (starts.size() == 20);
-    for (size_t i = 1; i < starts.size(); ++i)
-        CHECK (std::abs ((double) (starts[i] - starts[i - 1]) - 0.25 / p.beatsPerSample()) <= 1.0);
-}
-
-TEST (channels, "alternate channels end each note on the channel it started on")
-{
-    Player p;
-    p.alternate = true;
-    p.play (100000, 512);
-    p.playing = false;
-    p.block (512);
-    CHECK (p.paired());
-    int expected = 1;
-    for (size_t i = 0; i + 1 < p.heard.size(); i += 2)
+    p.patch = randomPatch (rng);
+    p.patch.nodeCount = maxNodes;
+    p.patch.wireCount = maxWires;
+    p.patch.x.freq = p.patch.y.freq = 1.0f;
+    for (auto& w : p.patch.wires)
+        w.chance = 1.0f;
+    p.settings.speed = 4.0;
+    p.bpm = 180.0;
+    const auto started = std::chrono::steady_clock::now();
+    constexpr double seconds = 60.0;
+    for (int i = 0; i < (int) (seconds * sr / 512.0); ++i)
     {
-        CHECK (p.heard[i].channel == expected && p.heard[i + 1].channel == expected);
-        expected = 3 - expected;
+        p.engine.process ({ p.ppq, p.bpm, true }, p.settings, p.patch, nullptr, 0, 512);
+        p.ppq += 512 * p.beatsPerSample();
     }
+    const auto took = std::chrono::duration<double> (std::chrono::steady_clock::now() - started).count();
+    std::printf ("      %.2f%% of a core\n", 100.0 * took / seconds);
+    CHECK (took / seconds < 0.01);
 }
 
 } // namespace
 
-int main()
-{
-    for (const auto& test : registry())
-    {
-        const auto before = failures;
-        test.body();
-        std::printf ("%s  %s\n", failures == before ? "ok  " : "FAIL", test.name.c_str());
-    }
-    std::printf ("%d tests, %d failed checks\n", (int) registry().size(), failures);
-    return failures;
-}
+int main() { return runTests(); }

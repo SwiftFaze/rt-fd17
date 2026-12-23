@@ -75,7 +75,8 @@ Write the results in this file, under "Results".
 
 ## Results
 
-Built 2026-12-23. The engine tests and the host check pass. Not tried in Live yet.
+Built 2026-12-23. The engine tests and the host check pass. Not tried in Live yet:
+Rob chose to build every step first and test at the end.
 
 A device switched off with its switch may get no more calls from Live. If that happens
 mid-note, the note-off is sent when it is switched on again, so test 4 may show a note

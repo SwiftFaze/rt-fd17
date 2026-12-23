@@ -1,5 +1,6 @@
 #pragma once
 
+#include "HistoryStrip.h"
 #include "Panes.h"
 
 namespace fd17
@@ -61,6 +62,7 @@ public:
 
 // Everything on screen, at a fixed size. The editor scales it.
 class Panel : public juce::Component,
+              public juce::DragAndDropContainer,
               private juce::Timer
 {
 public:
@@ -75,6 +77,7 @@ public:
     void setLight (bool);
     void showRollAt (double ms); // for the host check: the roll, frozen that long after the press
     Field field;
+    HistoryStrip& strip() { return history; }
 
 private:
     void timerCallback() override { refresh(); }
@@ -128,6 +131,8 @@ private:
     PatchDial nodes;
     DensityDial fewest, most;
     Segments landing;
+    HistoryStrip history;
+    DragTile dragOut;
 
     SwitchedOff switchedOff;
     juce::TooltipWindow tooltips { this, 900 };

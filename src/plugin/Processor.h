@@ -2,6 +2,7 @@
 
 #include "Library.h"
 #include "dsp/Engine.h"
+#include "dsp/History.h"
 #include "dsp/Roll.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
@@ -12,7 +13,8 @@ namespace fd17
 // When a roll takes over from the sound before it.
 enum class Landing { Now, Beat, Bar };
 
-class Processor : public juce::AudioProcessor
+class Processor : public juce::AudioProcessor,
+                  private juce::Timer
 {
 public:
     // libraryFolder is only given by tests.
@@ -41,6 +43,17 @@ public:
     bool isLanding() const { return waitingToLand.load() && ! isSwitchedOff(); } // a roll waits for its beat or bar
 
     Library library;
+
+    //== The history. Kept up to date even with the window closed.
+    template <typename Read>
+    auto withHistory (Read&& read) const
+    {
+        const juce::ScopedLock lock (historyLock);
+        return read (history);
+    }
+    void collectHistory(); // what the audio thread has sent since last time. Any thread but the audio one
+    // Saves part of it as a .mid in the temp folder, to drag out. An empty file when nothing is in it.
+    juce::File writeClip (Span) const;
 
     //== For the window
     struct Shown // written by the audio thread after each block
@@ -82,6 +95,7 @@ private:
     void travel (int steps);
     void rollNotes (int number);
     void projectChanged();
+    void timerCallback() override { collectHistory(); }
 
     // Audio thread.
     struct Song : Transport
@@ -98,6 +112,9 @@ private:
     Settings readSettings() const;
     Song readSong() const;
     void send (juce::MidiBuffer&, int offset);
+    void log (const HistoryItem&);
+    void logEnds();
+    void logBlock (const Song&, double from, int numSamples);
     void publish();
 
     juce::AudioProcessorValueTreeState state;
@@ -129,6 +146,15 @@ private:
     uint64_t idleRolls = 0;
     std::array<NoteIn, 256> notesIn;
     juce::MidiBuffer out;
+    double clock = 0.0;       // the history's: beats, only while notes can come
+    double expected = -1.0e9; // where in the song the next part should start
+
+    juce::AbstractFifo logQueue { 8192 };
+    std::vector<HistoryItem> logged = std::vector<HistoryItem> (8192); // on the heap: 200 KB
+    std::atomic<double> clockShown { 0.0 }, bpmShown { 120.0 };
+    juce::CriticalSection historyLock;
+    History history;
+    double historyBase = 0.0; // added to the audio thread's clock: a reopened project carries on from its history
 
     // What the audio thread rolled, for the window.
     mutable juce::SpinLock overlayLock;

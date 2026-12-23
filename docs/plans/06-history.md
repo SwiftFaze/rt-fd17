@@ -66,3 +66,14 @@ way it did the first time.
 ## Done when
 
 That works, and `README.md` covers routing, wires, Random and the history. That's v1.
+
+## Results
+
+Built 2026-12-23. An exported clip has the same notes as the MIDI that came out, to a tick.
+A full history of 60,000 notes is 345 KB before compression and takes about 4 ms to pack.
+
+Different from the plan:
+- Tempo isn't kept, as nothing uses it: the file has none.
+- Old files are cleaned up when a new one is written, once they're a day old.
+
+Dragging into Live hasn't been tried yet, nor whether Live keeps the notes once the file is gone.

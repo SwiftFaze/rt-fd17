@@ -28,6 +28,7 @@ Processor::Processor (juce::File libraryFolder)
     velocityMax = state.getRawParameterValue (id::velocityMax);
     visited.push_back (edited);
     out.ensureSize (Engine::maxEvents * 16);
+    startTimerHz (10);
 }
 
 //== The sound
@@ -180,6 +181,61 @@ void Processor::rollNotes (int number)
 
 void Processor::reset() { recall (startingPatch()); }
 
+//== History
+
+void Processor::collectHistory()
+{
+    const juce::ScopedLock lock (historyLock); // the queue takes one reader, and hosts may save from any thread
+    const auto now = clockShown.load();        // before reading: everything up to here is in the queue
+    const auto scope = logQueue.read (logQueue.getNumReady());
+    scope.forEach ([this] (int i)
+    {
+        auto item = logged[(size_t) i];
+        item.at += historyBase;
+        history.add (item);
+    });
+    history.moveTo (now + historyBase, bpmShown.load());
+}
+
+juce::File Processor::writeClip (Span span) const
+{
+    const juce::ScopedLock lock (historyLock);
+    const auto notes = history.notesIn (span);
+    if (notes.empty())
+        return {};
+    constexpr double ticks = 960.0;
+    juce::MidiMessageSequence track;
+    for (const auto& n : notes)
+    {
+        const auto start = std::round (n.start * ticks), end = std::round ((n.start + n.length) * ticks);
+        track.addEvent (juce::MidiMessage::noteOn (1, n.pitch, (juce::uint8) n.velocity), start);
+        track.addEvent (juce::MidiMessage::noteOff (1, n.pitch), juce::jmax (start + 1.0, end));
+    }
+    track.updateMatchedPairs();
+    track.sort();
+    track.addEvent (juce::MidiMessage::endOfTrack(), std::round (span.length() * ticks)); // the clip is as long as the selection
+
+    juce::MidiFile midi;
+    midi.setTicksPerQuarterNote ((int) ticks);
+    midi.addTrack (track);
+
+    const auto folder = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("RT-FD17");
+    folder.createDirectory();
+    // Live copies the notes, so a day is more than enough. Newer ones may be another copy's.
+    for (const auto& old : folder.findChildFiles (juce::File::findFiles, false, "RT-FD17*.mid"))
+        if (old.getLastModificationTime() < juce::Time::getCurrentTime() - juce::RelativeTime::days (1))
+            old.deleteFile();
+
+    const auto number = history.numberAt (span.start);
+    const auto bars = span.length() / 4.0;
+    const auto file = folder.getNonexistentChildFile ("RT-FD17" + (number >= 0 ? " " + juce::String (number).paddedLeft ('0', 4) : juce::String())
+                                                          + " " + juce::String (bars, std::abs (bars - std::round (bars)) < 0.01 ? 0 : 1) + (std::abs (bars - 1.0) < 0.01 ? " bar" : " bars"), ".mid");
+    if (auto stream = file.createOutputStream())
+        if (midi.writeTo (*stream, 0))
+            return file;
+    return {};
+}
+
 int Processor::takeHits (Hit* into, int most)
 {
     const auto scope = hitQueue.read (juce::jmin (most, hitQueue.getNumReady()));
@@ -318,6 +374,40 @@ void Processor::send (juce::MidiBuffer& midi, int offset)
     }
 }
 
+void Processor::log (const HistoryItem& item)
+{
+    const auto scope = logQueue.write (1); // full: lost to the history, never to the output
+    scope.forEach ([&] (int i) { logged[(size_t) i] = item; });
+}
+
+// Notes ended by stopping.
+void Processor::logEnds()
+{
+    for (int i = 0; i < engine.numEvents(); ++i)
+        log ({ HistoryItem::Kind::NoteOff, (uint8_t) engine.events()[i].pitch, 0, 0, 0, clock, 0.0f });
+}
+
+// The bar lines and notes of the part just played. Only called while notes can come.
+void Processor::logBlock (const Song& song, double from, int numSamples)
+{
+    const auto beatsPerSample = song.bpm / (60.0 * getSampleRate());
+    const auto to = from + numSamples * beatsPerSample;
+    const auto origin = song.playing ? song.barStart : 0.0;
+    auto line = origin + std::ceil ((from - origin) / song.barBeats - 1.0e-6) * song.barBeats;
+    if (std::abs (from - expected) > 0.01 && line - from > 0.01)
+        log ({ HistoryItem::Kind::Bar, 0, 0, 0, 0, clock, 0.0f }); // it starts, or jumps, partway through a bar
+    for (; line < to - 1.0e-6 * song.barBeats; line += song.barBeats)
+        log ({ HistoryItem::Kind::Bar, 0, 0, 0, 0, clock + juce::jmax (0.0, line - from), 0.0f });
+    for (int i = 0; i < engine.numEvents(); ++i)
+    {
+        const auto& e = engine.events()[i];
+        log ({ e.on ? HistoryItem::Kind::NoteOn : HistoryItem::Kind::NoteOff, (uint8_t) e.pitch, (uint8_t) e.velocity, (uint8_t) e.node, 0,
+               clock + e.sample * beatsPerSample, (float) ((double) e.length * beatsPerSample) });
+    }
+    clock += numSamples * beatsPerSample;
+    expected = to;
+}
+
 void Processor::publish()
 {
     for (int n = 0; n < maxNodes; ++n)
@@ -329,6 +419,7 @@ void Processor::publish()
     shown.active = engine.isActive();
     shown.transposedTo = engine.transposedTo();
     waitingToLand = arrives;
+    clockShown = clock;
     if (overlayDirty)
     {
         const juce::SpinLock::ScopedTryLockType lock (overlayLock);
@@ -353,8 +444,16 @@ void Processor::run (const Song& song, const Settings& settings, int start, int 
     for (int i = 0; i < numIn; ++i)
         if (const auto at = notesIn[(size_t) i].sample; at >= start && at < start + numSamples)
             part[(size_t) count++] = { at - start, notesIn[(size_t) i].note };
+    const auto from = song.playing ? transport.ppq : engine.beat();
     engine.process (transport, settings, playing(), part.data(), count, numSamples);
     send (midi, start);
+    if (engine.isActive())
+        logBlock (song, from, numSamples);
+    else
+    {
+        logEnds();
+        expected = -1.0e9;
+    }
     const auto scope = hitQueue.write (juce::jmin (engine.numHits(), hitQueue.getFreeSpace()));
     int n = 0;
     scope.forEach ([&] (int i) { hits[(size_t) i] = engine.hits()[n++]; });
@@ -372,6 +471,7 @@ void Processor::processBlock (juce::AudioBuffer<float>& audio, juce::MidiBuffer&
     const auto song = readSong();
     const auto settings = readSettings();
     const auto numSamples = audio.getNumSamples();
+    bpmShown = song.bpm;
     takeIncoming();
     if (song.playing && (! wasPlaying || song.ppq < lastPpq - 0.01))
         dropOverlay();
@@ -390,6 +490,8 @@ void Processor::processBlock (juce::AudioBuffer<float>& audio, juce::MidiBuffer&
         {
             run (song, settings, 0, at, numIn, out);
             land (arriving, arrivingIsOverlay);
+            if (playing().number >= 0)
+                log ({ HistoryItem::Kind::Roll, 0, 0, 0, playing().number, clock, 0.0f });
             done = at;
         }
     run (song, settings, done, numSamples - done, numIn, out);
@@ -407,6 +509,8 @@ void Processor::processBlockBypassed (juce::AudioBuffer<float>& audio, juce::Mid
         land (arriving, arrivingIsOverlay);
     engine.silence();
     send (midi, 0);
+    logEnds();
+    expected = -1.0e9;
     publish();
 }
 
@@ -423,6 +527,17 @@ void Processor::getStateInformation (juce::MemoryBlock& destination)
     xml.setAttribute ("least", fewestNotes.load());
     xml.setAttribute ("most", mostNotes.load());
     xml.setAttribute ("landing", landingWhen.load());
+    collectHistory();
+    const auto played = withHistory ([] (const History& h) { return h.isEmpty() ? std::vector<uint8_t>() : h.save(); });
+    if (! played.empty())
+    {
+        juce::MemoryOutputStream packed;
+        {
+            juce::GZIPCompressorOutputStream zip (packed, 1);
+            zip.write (played.data(), played.size());
+        }
+        xml.createNewChildElement ("History")->addTextElement (juce::Base64::toBase64 (packed.getData(), packed.getDataSize()));
+    }
     copyXmlToBinary (xml, destination);
 }
 
@@ -438,6 +553,20 @@ void Processor::setStateInformation (const void* data, int size)
     lockBits = xml->getIntAttribute ("locks") & ((1 << numSections) - 1);
     setDensity ({ xml->getIntAttribute ("least", Density {}.least), xml->getIntAttribute ("most", Density {}.most) });
     landingWhen = juce::jlimit (0, 2, xml->getIntAttribute ("landing"));
+    {
+        collectHistory(); // what came before belongs to the project being replaced
+        juce::MemoryOutputStream packed;
+        juce::MemoryBlock played;
+        if (const auto* e = xml->getChildByName ("History"); e != nullptr && juce::Base64::convertFromBase64 (packed, e->getAllSubText()))
+        {
+            juce::MemoryInputStream in (packed.getData(), packed.getDataSize(), false);
+            juce::GZIPDecompressorInputStream unzip (in);
+            unzip.readIntoMemoryBlock (played, 4 * 1024 * 1024);
+        }
+        const juce::ScopedLock lock (historyLock);
+        history.load (static_cast<const uint8_t*> (played.getData()), played.getSize());
+        historyBase = history.now() - clockShown.load();
+    }
     juce::MessageManager::callAsync ([weak = juce::WeakReference<Processor> (this)]
     {
         if (weak == nullptr)

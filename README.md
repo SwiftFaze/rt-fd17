@@ -4,10 +4,45 @@ A MIDI generator for Ableton Live, a sibling of
 [RT-TOIL](https://github.com/SwiftFaze/rt-toil). Nodes drift around a field and pluck wires
 stretched across it. Every pluck is a note.
 
-It makes no sound itself: put it on a MIDI track, and on the synth's track set `MIDI From`
-to that track, then to RT-FD17, with Monitor on In.
+It makes no sound itself: it plays another track's synth.
 
-The design is in `docs/design.md`, with a plan for each step in `docs/plans`.
+## Using it
+
+**Routing in Live.** Put RT-FD17 on a MIDI track. On the synth's track, set `MIDI From` to
+that track, pick RT-FD17 in the box under it, and set Monitor to In. Press play, or **Run**
+to hear it with Live stopped.
+
+**The field.** One to twelve nodes drift on two LFOs, one sideways and one up and down.
+When a node crosses a wire, its note plays. Where it hits sets how loud: the thin end of a
+wire is quiet, the thick end loud.
+
+**Wires.** Double-click to add one, up to eight. Drag it, or its ends, to move it, and press
+Delete to remove it. The picked wire's Pitch is added to every note played on it, Chance
+sets how often it answers, Length stretches its notes, and it can be hit from both sides or
+just one.
+
+**Pitch.** Each bar is a node's note, kept in the scale. The square under it mutes the node.
+A key played into the track moves everything to that root until playback stops.
+
+**Notes.** Quantize and Strength pull notes to the grid. Length is a note value, and Motion
+makes faster nodes play shorter notes. Vel Min and Max set how quiet and loud wires play.
+
+**Random.** The red strip, or `R`. Every roll has a number and lands between Fewest and Most
+notes a bar, right away or on the next beat or bar. Each section has a dice for itself and a
+lock that keeps Random away. Scale, root and the note controls only change from their own
+dice. Left and right arrows go back and forward, `F` keeps a favourite, and the circular
+arrow starts over. Changes to the note controls are undone in Live instead of with Back.
+
+**Automation.** Automate **Random** to roll from the song. The same place in the song always
+gives the same roll, so every render plays the same notes.
+
+**History.** Everything played in the last ten minutes, saved with the project. Drag across
+it to select whole bars (Shift for any length), then drag the selection into Live as a clip.
+**Drag MIDI** takes the selection, or the last four bars. The wheel zooms, Shift and the
+wheel scroll, and a double-click goes back to now.
+
+The design is in `docs/design.md`, with a plan for each step in `docs/plans`, and the look in
+`DESIGN.md`.
 
 ## Building
 

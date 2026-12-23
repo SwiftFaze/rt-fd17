@@ -144,9 +144,13 @@ There is no settings page: everything is on this one.
 - **Direction picker:** three cells with arrows at the angle the picked wire lies at.
 - **Scale and root:** outline buttons that open menus. A key played in shows as `C3 > D3`.
 
+## The history
+
+The foot runs from the obi to the window's edge, raised, with a strong line along its top. The strip is sunk: notes in node colours, fainter when quieter, hairlines at the bars, and a stronger line with the number in 11px mono where a roll landed. The selection is a cyan wash with a cyan outline. The tile at the right says what it will drag and inverts when pointed at, like a button.
+
 ## Motion
 
-Three things move: the chevrons, a roll, and the field.
+Four things move: the chevrons, a roll, the field, and the history as notes come in.
 
 A roll runs for 700 ms from when it lands: the obi's reel and the number's digits as in RT-TOIL, while the wires draw themselves in from their thin ends.
 
@@ -156,4 +160,4 @@ A roll runs for 700 ms from when it lands: the obi's reel and the number's digit
 - **Do** say **nodes**, **wires** and **pluck** everywhere the user can see.
 - **Don't** round a corner, add a shadow or use a gradient.
 - **Don't** use a node colour for anything that isn't that node.
-- **Don't** make anything outside the field repaint every frame.
+- **Don't** make anything outside the field and the history repaint every frame.

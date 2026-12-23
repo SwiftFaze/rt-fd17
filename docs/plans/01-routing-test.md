@@ -75,4 +75,8 @@ Write the results in this file, under "Results".
 
 ## Results
 
-Not run yet.
+Built 2026-12-23. The engine tests and the host check pass. Not tried in Live yet.
+
+A device switched off with its switch may get no more calls from Live. If that happens
+mid-note, the note-off is sent when it is switched on again, so test 4 may show a note
+that hangs until then.

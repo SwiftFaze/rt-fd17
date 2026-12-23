@@ -392,14 +392,79 @@ void checkWindow (const juce::File& folder, const juce::File& scratch)
     Host host (processor, 512);
     animate (host, panel, 120);
     screenshot (*editor, folder.getChildFile ("ui-start.png"));
-    processor.setLocked (fd17::Section::Motion, true);
-    processor.setLocked (fd17::Section::Motion, false);
-    for (int i = 0; i < 4; ++i)
+    processor.roll();
+    animate (host, panel, 90);
+    screenshot (*editor, folder.getChildFile ("ui-roll.png"));
+    panel.showRollAt (260.0);
+    screenshot (*editor, folder.getChildFile ("ui-rolling.png"));
+    panel.showRollAt (9999.0);
+
+    // The busiest it gets, with a wire picked and things locked.
+    fd17::Rng rng (12);
+    processor.edit ([&] (fd17::Patch& p)
     {
-        processor.roll();
-        animate (host, panel, 90);
-        screenshot (*editor, folder.getChildFile ("ui-roll-" + juce::String (i + 1) + ".png"));
+        p.nodeCount = fd17::maxNodes;
+        p.nodes[4].muted = true;
+        p.x.variation = 0.5f;
+        while (fd17::addWire (p, rng.bipolar() * 0.8f, rng.bipolar() * 0.5f) >= 0)
+        {
+            auto& w = p.wires[(size_t) p.wireCount - 1];
+            fd17::moveEnd (w, fd17::WirePart::Loud, rng.bipolar(), rng.bipolar());
+            w.pitch = rng.range (-12, 12);
+            w.chance = rng.uniform();
+        }
+    });
+    processor.setLocked (fd17::Section::Wires, true);
+    processor.parameters().getParameter (fd17::id::run)->setValueNotifyingHost (1.0f);
+    panel.field.pick (3);
+    animate (host, panel, 90);
+    screenshot (*editor, folder.getChildFile ("ui-busy.png"));
+    panel.setLight (true);
+    screenshot (*editor, folder.getChildFile ("ui-busy-light.png"));
+
+    // What a frame of the field costs.
+    {
+        juce::Image image (juce::Image::ARGB, panel.field.getWidth(), panel.field.getHeight(), false);
+        const auto started = juce::Time::getMillisecondCounterHiRes();
+        for (int i = 0; i < 60; ++i)
+        {
+            juce::Graphics g (image);
+            panel.field.paint (g);
+        }
+        const auto ms = (juce::Time::getMillisecondCounterHiRes() - started) / 60.0;
+        check (ms < 4.0, "the busiest field takes " + juce::String (ms, 2) + " ms to draw");
     }
+    panel.setLight (false);
+    editor->setSize (fd17::Panel::width * 2 / 3, fd17::Panel::height * 2 / 3);
+    screenshot (*editor, folder.getChildFile ("ui-small.png"));
+    editor->setSize (fd17::Panel::width, fd17::Panel::height);
+    {
+        juce::AudioBuffer<float> audio (2, 512);
+        juce::MidiBuffer midi;
+        processor.processBlockBypassed (audio, midi);
+        panel.refresh();
+        screenshot (*editor, folder.getChildFile ("ui-bypassed.png"));
+    }
+
+    // Every control says what it is, in a few words, and none overlaps another.
+    juce::StringArray missing, longOnes, covered;
+    for (auto* c : panel.getChildren())
+    {
+        if (auto* tip = dynamic_cast<juce::TooltipClient*> (c); tip != nullptr && c != &panel.field)
+        {
+            const auto text = tip->getTooltip();
+            if (text.isEmpty())
+                missing.add (c->getName() + c->getTitle());
+            else if (juce::StringArray::fromTokens (text, " ", "").size() > 7)
+                longOnes.add (text);
+        }
+        if (c->isVisible() && dynamic_cast<fd17::SwitchedOff*> (c) == nullptr && dynamic_cast<fd17::WirePane*> (c) == nullptr)
+            if (auto* hit = panel.getComponentAt (c->getBounds().getCentre()); hit != c && ! c->isParentOf (hit))
+                covered.add (c->getName() + c->getTitle());
+    }
+    check (missing.isEmpty(), "every control has a tooltip " + missing.joinIntoString (", "));
+    check (longOnes.isEmpty(), "and none is long " + longOnes.joinIntoString (", "));
+    check (covered.isEmpty(), "a click on each control reaches it " + covered.joinIntoString (", "));
 }
 
 } // namespace

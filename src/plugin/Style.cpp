@@ -10,9 +10,9 @@ Palette Palette::dark()
     using C = juce::Colour;
     return { C (0xff0c0c12), C (0xff14141c), C (0xff08080c), C (0xff2a2a36), C (0xff454556), C (0xfff0ece4),
              C (0xffa3a2b3), C (0xff85849a), C (0xffff3b2f), C (0xff2fd2c4), C (0xff0c0c12),
-             { C (0xffff5a3c), C (0xff4aa8ff), C (0xffffc23d), C (0xffc48bff),
-               C (0xff7ddc5a), C (0xffff4f9a), C (0xff9ef0ff), C (0xffc08a5a),
-               C (0xff7b86ff), C (0xffd7f25a), C (0xfff06bff), C (0xffffc8ec) } };
+             { C (0xffc7592d), C (0xff1e97f9), C (0xfff4d237), C (0xffd4a4fd),
+               C (0xff7ddc5a), C (0xffd73d80), C (0xff91d7e7), C (0xffc19873),
+               C (0xff5567ff), C (0xffeff6ac), C (0xffd341d1), C (0xfff8e2ed) } };
 }
 
 Palette Palette::light()
@@ -20,9 +20,9 @@ Palette Palette::light()
     using C = juce::Colour;
     return { C (0xffebe8e0), C (0xfff5f3ee), C (0xffdedad0), C (0xffcdc8bc), C (0xffa39d90), C (0xff0c0c12),
              C (0xff4c4b5a), C (0xff5e5c6a), C (0xffef3326), C (0xff0a6f67), C (0xffebe8e0),
-             { C (0xffd9361c), C (0xff1f62c4), C (0xffb07800), C (0xff7d42c9),
-               C (0xff2f8a1e), C (0xffd1246f), C (0xff13788c), C (0xff8a5a2e),
-               C (0xff3b45c4), C (0xff6a7f00), C (0xffa12bb8), C (0xffb0407e) } };
+             { C (0xffcd4823), C (0xff2671b1), C (0xff5e3708), C (0xff7d42c9),
+               C (0xff20471f), C (0xffb62d67), C (0xff1b8295), C (0xff8f714d),
+               C (0xff283585), C (0xff5c6402), C (0xff79217b), C (0xff734063) } };
 }
 
 juce::Font font (Face face, float height, float spacing)

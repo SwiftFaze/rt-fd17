@@ -11,6 +11,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 # The note generator. Plain C++, no JUCE, so it can be tested on its own.
 add_library(fd17_dsp STATIC
     src/dsp/Engine.cpp
+    src/dsp/History.cpp
     src/dsp/Roll.cpp)
 target_include_directories(fd17_dsp PUBLIC src)
 if(MSVC)
@@ -24,6 +25,9 @@ add_test(NAME engine COMMAND fd17_tests)
 add_executable(fd17_roll_tests tests/RollTests.cpp)
 target_link_libraries(fd17_roll_tests PRIVATE fd17_dsp)
 add_test(NAME rolls COMMAND fd17_roll_tests)
+add_executable(fd17_history_tests tests/HistoryTests.cpp)
+target_link_libraries(fd17_history_tests PRIVATE fd17_dsp)
+add_test(NAME history COMMAND fd17_history_tests)
 
 option(FD17_PLUGIN "Build the plugin as well as the engine" ON)
 if(FD17_PLUGIN)

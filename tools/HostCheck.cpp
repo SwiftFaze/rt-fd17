@@ -384,6 +384,86 @@ void checkRolls (const juce::File& scratch)
            "the sound, locks, density and landing are saved");
 }
 
+// What was played is what comes out as a clip.
+void checkHistory (const juce::File& scratch)
+{
+    using namespace fd17;
+    Processor processor (scratch);
+    Host host (processor, 512);
+    processor.roll();
+    const auto barSamples = samplesPerStep * 16.0;
+    while (host.now < (juce::int64) (barSamples * 9.0))
+    {
+        host.play (20);
+        processor.collectHistory();
+    }
+    const auto span = processor.withHistory ([] (const History& h) { return h.snapped ({ 4.5, 31.0 }); });
+    check (std::abs (span.start - 4.0) < 1.0e-6 && std::abs (span.end - 32.0) < 1.0e-6, "a selection snaps to the song's bars");
+
+    const auto file = processor.writeClip (span);
+    juce::MidiFile midi;
+    {
+        juce::FileInputStream stream (file);
+        check (stream.openedOk() && midi.readFrom (stream) && midi.getNumTracks() == 1 && midi.getTimeFormat() == 960, "it is saved as " + file.getFileName());
+    }
+    if (midi.getNumTracks() == 1)
+    {
+        std::vector<std::array<double, 4>> played, clip; // start, pitch, velocity, end
+        auto heard = host.heard;
+        heard.updateMatchedPairs();
+        const auto tick = [&] (double sample) { return sample / (samplesPerStep * 4.0) * 960.0 - span.start * 960.0; };
+        const auto last = span.length() * 960.0;
+        for (const auto* e : heard)
+            if (const auto at = tick (e->message.getTimeStamp()); e->message.isNoteOn() && at > -0.05 && at < last - 0.1 && e->noteOffObject != nullptr)
+                played.push_back ({ at, (double) e->message.getNoteNumber(), (double) e->message.getVelocity(), juce::jmin (last, tick (e->noteOffObject->message.getTimeStamp())) });
+        juce::MidiMessageSequence track (*midi.getTrack (0));
+        track.updateMatchedPairs();
+        for (const auto* e : track)
+            if (e->message.isNoteOn() && e->noteOffObject != nullptr)
+                clip.push_back ({ e->message.getTimeStamp(), (double) e->message.getNoteNumber(), (double) e->message.getVelocity(), e->noteOffObject->message.getTimeStamp() });
+        const auto order = [] (const auto& a, const auto& b) { return std::llround (a[0]) != std::llround (b[0]) ? a[0] < b[0] : a[1] < b[1]; };
+        std::sort (played.begin(), played.end(), order);
+        std::sort (clip.begin(), clip.end(), order);
+        auto same = played.size() == clip.size() && played.size() > 20;
+        for (size_t i = 0; same && i < clip.size(); ++i)
+            same = std::abs (played[i][0] - clip[i][0]) <= 1.0 && played[i][1] == clip[i][1] && played[i][2] == clip[i][2] && std::abs (played[i][3] - clip[i][3]) <= 1.5;
+        check (same, "the clip has the " + juce::String ((int) clip.size()) + " notes that were played, to a tick (" + juce::String ((int) played.size()) + ")");
+        check (std::abs (midi.getLastTimestamp() - 7.0 * 4.0 * 960.0) < 0.5, "and is exactly seven bars long: " + juce::String (midi.getLastTimestamp()) + " ticks, selection " + juce::String (last, 9));
+    }
+    file.deleteFile();
+    check (processor.writeClip ({ 1.0, 1.0 }) == juce::File(), "an empty selection makes no file");
+
+    // Stopping takes no room, and a loop is written out pass by pass.
+    host.head.playing = false;
+    host.play (4);
+    processor.collectHistory();
+    const auto stopped = processor.withHistory ([] (const History& h) { return h.now(); });
+    host.play (400);
+    processor.collectHistory();
+    check (processor.withHistory ([] (const History& h) { return h.now(); }) == stopped, "time spent stopped takes no room");
+    const auto count = processor.withHistory ([] (const History& h) { return h.notes().size(); });
+    host.head.playing = true;
+    for (int pass = 0; pass < 3; ++pass)
+    {
+        host.head.samples = 0;
+        host.play ((int) (barSamples / 512.0) + 1);
+        processor.collectHistory();
+    }
+    check (processor.withHistory ([] (const History& h) { return h.notes().size(); }) > count
+               && processor.withHistory ([] (const History& h) { return h.now(); }) > stopped + 11.9, "three passes of a loop are three passes");
+
+    juce::MemoryBlock saved;
+    processor.getStateInformation (saved);
+    Processor reopened (scratch);
+    reopened.setStateInformation (saved.getData(), (int) saved.getSize());
+    const auto notes = processor.withHistory ([] (const History& h) { return h.notes().size(); });
+    check (notes == reopened.withHistory ([] (const History& h) { return h.notes().size(); }), "the history is saved with the project (" + juce::String ((int) saved.getSize() / 1024) + " KB in all)");
+    Host again (reopened, 512);
+    again.play (300);
+    reopened.collectHistory();
+    check (reopened.withHistory ([&] (const History& h) { return h.notes().size() > notes && h.notes()[notes].start >= h.notes()[notes - 1].start; }), "and carries on after it");
+}
+
 void checkWindow (const juce::File& folder, const juce::File& scratch)
 {
     Processor processor (scratch);
@@ -419,6 +499,9 @@ void checkWindow (const juce::File& folder, const juce::File& scratch)
     panel.field.pick (3);
     animate (host, panel, 90);
     screenshot (*editor, folder.getChildFile ("ui-busy.png"));
+    panel.strip().select ({ 9.0, 14.0 });
+    panel.refresh();
+    screenshot (*editor, folder.getChildFile ("ui-selected.png"));
     panel.setLight (true);
     screenshot (*editor, folder.getChildFile ("ui-busy-light.png"));
 
@@ -484,6 +567,7 @@ int main (int argc, char* argv[])
     checkEdits();
     const auto scratch = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("fd17-hostcheck", {}, false);
     checkRolls (scratch);
+    checkHistory (scratch);
     checkWindow (output, scratch);
     scratch.deleteRecursively();
     std::cout << (failures == 0 ? juce::String ("all checks passed") : juce::String (failures) + " checks failed") << std::endl;

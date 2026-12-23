@@ -13,6 +13,7 @@ constexpr int columnWidth = 400, columnLeft = contentLeft + contentWidth - colum
 constexpr int fieldHeight = 490;
 constexpr int shelfTop = headHeight + fieldHeight + gap, shelfHeight = 118;
 constexpr int motionWidth = 764;
+constexpr int historyHeight = 120, historyTop = Panel::height - historyHeight;
 
 struct Shelves
 {
@@ -215,7 +216,8 @@ Panel::Panel (Processor& p)
       x (p, "X", &Patch::x), y (p, "Y", &Patch::y),
       nodes (p, "Nodes", 1, maxNodes, 1, 8, [] (const Patch& patch) { return patch.nodeCount; },
              [] (Patch& patch, double v) { patch.nodeCount = juce::roundToInt (v); }, [] (const Patch& patch) { return juce::String (patch.nodeCount); }),
-      fewest (p, false), most (p, true), landing ({ "Now", "Beat", "Bar" }, "When a roll lands")
+      fewest (p, false), most (p, true), landing ({ "Now", "Beat", "Bar" }, "When a roll lands"),
+      history (p), dragOut (history)
 {
     setLookAndFeel (&look);
     setWantsKeyboardFocus (true);
@@ -263,7 +265,7 @@ Panel::Panel (Processor& p)
     velocityMin.setTooltip ("Velocity at a wire's thin end");
     velocityMax.setTooltip ("Velocity at a wire's thick end");
     nodes.setTooltip ("How many nodes");
-    for (auto* c : std::initializer_list<juce::Component*> { &obi, &chevrons, &back, &forward, &star, &list, &reset, &fewest, &most, &landing, &field, &transpose, &speed, &run, &scale, &root, &pitches, &wire, &quantize, &strength,
+    for (auto* c : std::initializer_list<juce::Component*> { &obi, &chevrons, &back, &forward, &star, &list, &reset, &fewest, &most, &landing, &history, &dragOut, &field, &transpose, &speed, &run, &scale, &root, &pitches, &wire, &quantize, &strength,
                                                              &length, &motion, &velocityMin, &velocityMax, &x, &y, &nodes })
         addAndMakeVisible (c);
     addChildComponent (switchedOff);
@@ -295,6 +297,8 @@ void Panel::refresh()
     forward.setEnabled (processor.canGoForward());
     star.setIcon (shownIsFavourite ? Icon::StarFilled : Icon::Star);
     star.setTooltip (shownIsFavourite ? "Remove from favourites (F)" : "Add to favourites (F)");
+    history.refresh();
+    dragOut.refresh();
     fewest.refresh();
     most.refresh();
     landing.setSelected ((int) processor.landing());
@@ -365,6 +369,12 @@ void Panel::paint (juce::Graphics& g)
     drawRail (g, p, s.notes, "NOTES");
     drawRail (g, p, s.motion, "MOTION");
     drawRail (g, p, s.random, "RANDOM");
+    // The foot runs from the obi to the edge, like RT-TOIL's deck.
+    g.setColour (p.raised);
+    g.fillRect (obiWidth, historyTop, width - obiWidth, historyHeight);
+    drawRail (g, p, { contentLeft, historyTop, contentWidth, historyHeight }, "HISTORY");
+    g.setColour (p.lineStrong);
+    g.fillRect (obiWidth, historyTop, width - obiWidth, 1);
     g.setColour (p.dim);
     g.setFont (labelFont());
     const auto m = inside (s.motion);
@@ -406,6 +416,8 @@ void Panel::resized()
     switchedOff.setBounds (contentLeft, headHeight, contentWidth, shelfTop + shelfHeight - headHeight);
 
     const auto right = contentLeft + contentWidth;
+    dragOut.setBounds (right - 100, historyTop + 10, 100, historyHeight - 20);
+    history.setBounds (contentLeft + railLabelWidth, historyTop + 10, contentWidth - railLabelWidth - 100 - gap, historyHeight - 20);
     run.setBounds (right - 72, (headHeight - buttonSize) / 2, 72, buttonSize);
     speed.setBounds (right - 72 - 12 - 64, 2, 64, 52);
     transpose.setBounds (right - 72 - 12 - 64 - 78, 2, 76, 52);

@@ -1,0 +1,122 @@
+#pragma once
+
+// A sound: how the nodes move, the wires they pluck and the pitches they carry. What a
+// catalogue number stands for. The NOTES controls aren't part of it.
+
+#include "Scale.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace fd17
+{
+
+inline constexpr int maxNodes = 12, maxWires = 8;
+inline constexpr float shortestWire = 0.05f; // the field is 2 by 2
+
+enum class Wave { Sine, Triangle };
+
+// Beats for one cycle of a synced LFO, slowest first.
+inline constexpr std::array<double, 13> cycleBeats { 64, 48, 32, 24, 16, 12, 8, 6, 4, 3, 2, 1.5, 1 };
+
+// Every knob is 0 to 1. The functions below say what that means.
+struct AxisLfo
+{
+    Wave wave = Wave::Sine;
+    bool sync = true;
+    float freq = 0.5f, phase = 0.5f, variation = 0.0f, amp = 0.9f;
+
+    bool operator== (const AxisLfo& o) const
+    {
+        return wave == o.wave && sync == o.sync && freq == o.freq && phase == o.phase && variation == o.variation && amp == o.amp;
+    }
+};
+
+inline int cycleIndex (float freq) { return std::clamp ((int) std::lround (freq * (float) (cycleBeats.size() - 1)), 0, (int) cycleBeats.size() - 1); }
+inline float freqOfCycle (int index) { return (float) index / (float) (cycleBeats.size() - 1); }
+inline double freeHz (float freq) { return 0.01 * std::pow (400.0, (double) freq); }    // 0.01 to 4 Hz
+inline double phaseCycles (float phase) { return 0.5 * (double) phase * phase; }         // between neighbours, up to half a cycle
+inline double variationRatio (float variation) { return 0.25 * (double) variation * variation; } // how much faster each next node is
+
+struct Node
+{
+    int step = 0; // of the scale, from the root
+    bool muted = false;
+    bool operator== (const Node& o) const { return step == o.step && muted == o.muted; }
+};
+
+enum class Direction { Both, Forward, Backward }; // Forward: hit from the right of soft-to-loud
+
+struct Wire
+{
+    float softX = 0.0f, softY = -0.8f, loudX = 0.0f, loudY = 0.8f; // the field is -1 to 1, up is positive
+    int pitch = 0;         // semitones, -24 to 24
+    float chance = 1.0f;
+    float stretch = 0.0f;  // length as a power of two, -2 to 2
+    Direction direction = Direction::Both;
+
+    float length() const { return std::hypot (loudX - softX, loudY - softY); }
+    bool operator== (const Wire& o) const
+    {
+        return softX == o.softX && softY == o.softY && loudX == o.loudX && loudY == o.loudY && pitch == o.pitch
+            && chance == o.chance && stretch == o.stretch && direction == o.direction;
+    }
+};
+
+struct Patch
+{
+    int number = -1; // -1: never rolled
+    AxisLfo x, y;
+    int nodeCount = 8;
+    std::array<Node, maxNodes> nodes {};
+    int wireCount = 0;
+    std::array<Wire, maxWires> wires {};
+    int scale = 0;
+    int root = 60; // C3 in Live
+
+    bool operator== (const Patch& o) const
+    {
+        return number == o.number && x == o.x && y == o.y && nodeCount == o.nodeCount && nodes == o.nodes
+            && wireCount == o.wireCount && std::equal (wires.begin(), wires.begin() + wireCount, o.wires.begin())
+            && scale == o.scale && root == o.root;
+    }
+    bool operator!= (const Patch& o) const { return ! (*this == o); }
+};
+
+// Eight nodes and two upright wires, close to NOD-E.
+inline Patch startingPatch()
+{
+    Patch p;
+    p.x.freq = freqOfCycle (6); // two bars
+    p.y.freq = freqOfCycle (5); // three bars
+    p.x.phase = p.y.phase = 0.5f;
+    const int steps[maxNodes] { 0, 2, 4, 5, 7, 3, 1, -2, 6, 8, -5, 9 };
+    for (int i = 0; i < maxNodes; ++i)
+        p.nodes[(size_t) i].step = steps[i];
+    p.wireCount = 2;
+    p.wires[0].softX = p.wires[0].loudX = -0.55f;
+    p.wires[1].softX = p.wires[1].loudX = 0.55f;
+    p.wires[1].pitch = 12;
+    for (int w = 0; w < 2; ++w)
+    {
+        p.wires[(size_t) w].softY = -0.95f;
+        p.wires[(size_t) w].loudY = 0.95f;
+    }
+    return p;
+}
+
+// The global controls that shape notes.
+struct Settings
+{
+    double grid = 0.25;     // beats, 0 for off
+    float strength = 1.0f;
+    double length = 0.25;   // beats
+    float motion = 0.0f;    // how much the speed of a hit sets the length
+    int velocityMin = 30, velocityMax = 120;
+    int transpose = 0;
+    double speed = 1.0;     // over both axes
+    bool run = false;       // keep going while the song is stopped
+};
+
+} // namespace fd17

@@ -1,7 +1,8 @@
 // Loads the built RT-FD17.vst3 the way a DAW does and checks the notes it sends:
 //   fd17_hostcheck <RT-FD17.vst3> <output folder>
-// Writes a screenshot to the output folder.
+// Writes screenshots to the output folder.
 
+#include "dsp/Rng.h"
 #include "plugin/Editor.h"
 
 #include <iostream>
@@ -11,6 +12,7 @@ namespace
 
 constexpr double sampleRate = 48000.0, bpm = 140.0;
 constexpr double samplesPerStep = 60.0 / bpm * sampleRate / 4.0;
+using fd17::Processor;
 int failures = 0;
 
 void check (bool ok, const juce::String& what)
@@ -53,15 +55,15 @@ struct Host
     }
     ~Host() { plugin.setPlayHead (nullptr); }
 
-    void play (int blocks, bool sendNote = false)
+    void play (int blocks, int sendNote = -1)
     {
         for (int b = 0; b < blocks; ++b)
         {
             juce::AudioBuffer<float> audio (2, blockSize);
             audio.clear();
             juce::MidiBuffer midi;
-            if (sendNote && b == 0)
-                midi.addEvent (juce::MidiMessage::noteOn (1, 72, (juce::uint8) 90), 0);
+            if (sendNote >= 0 && b == 0)
+                midi.addEvent (juce::MidiMessage::noteOn (1, sendNote, (juce::uint8) 90), 0);
             plugin.processBlock (audio, midi);
             for (const auto event : midi)
                 heard.addEvent (event.getMessage().withTimeStamp ((double) (now + event.samplePosition)));
@@ -71,12 +73,27 @@ struct Host
                 head.samples += blockSize;
         }
     }
-    int count (bool on, int note = 60) const
+    int count (bool on) const
     {
         int n = 0;
         for (const auto* e : heard)
-            n += (on ? e->message.isNoteOn() : e->message.isNoteOff()) && e->message.getNoteNumber() == note ? 1 : 0;
+            n += (on ? e->message.isNoteOn() : e->message.isNoteOff()) ? 1 : 0;
         return n;
+    }
+    bool nothingSounding() const
+    {
+        std::array<int, 128> on {};
+        for (const auto* e : heard)
+            on[(size_t) e->message.getNoteNumber()] += e->message.isNoteOn() ? 1 : -1;
+        return std::all_of (on.begin(), on.end(), [] (int n) { return n == 0; });
+    }
+    juce::String notes() const // when and what, to compare
+    {
+        juce::String s;
+        for (const auto* e : heard)
+            if (e->message.isNoteOn())
+                s << (int) e->message.getTimeStamp() << ":" << e->message.getNoteNumber() << ":" << e->message.getVelocity() << " ";
+        return s;
     }
 };
 
@@ -99,89 +116,167 @@ void checkHosted (const juce::File& file)
     check (found[0]->name == "RT-FD17" && found[0]->manufacturerName == "RAWT" && found[0]->isInstrument, "it is listed as RAWT RT-FD17, an instrument");
 
     juce::String error;
-    const auto plugin = format.createInstanceFromDescription (*found[0], sampleRate, 512, error);
+    const auto load = [&] { return format.createInstanceFromDescription (*found[0], sampleRate, 512, error); };
+    const auto plugin = load();
     check (plugin != nullptr, "it loads " + error);
     if (plugin == nullptr)
         return;
     check (plugin->acceptsMidi() && plugin->producesMidi(), "it takes and makes MIDI");
     check (plugin->getLatencySamples() == 0, "it reports zero latency");
-    std::cout << "      parameters:";
+    juce::StringArray names;
     for (auto* p : plugin->getParameters())
-        std::cout << " [" << p->getName (100) << "]";
-    std::cout << std::endl;
+        names.add (p->getName (100));
+    check (names.joinIntoString (", ") == "Random, Run, Transpose, Speed, Quantize, Strength, Length, Motion, Velocity Min, Velocity Max, Bypass",
+           "its parameters are the ten global controls and Bypass");
 
     for (const auto size : { 64, 512, 2048 })
     {
+        const auto blocks = "blocks of " + juce::String (size) + ": ";
         Host host (*plugin, size);
-        host.play (192000 / size);
-        auto onTime = host.count (true) > 30;
-        int step = 0;
+        host.play (480000 / size);
+        auto onTime = host.count (true) > 20;
         for (const auto* e : host.heard)
             if (e->message.isNoteOn())
-                onTime = onTime && std::abs (e->message.getTimeStamp() - samplesPerStep * step++) <= 1.0;
-        check (onTime, "blocks of " + juce::String (size) + ": every note within a sample of its sixteenth");
-        check (host.loudest == 0.0f, "blocks of " + juce::String (size) + ": it makes no sound");
+            {
+                const auto steps = e->message.getTimeStamp() / samplesPerStep;
+                onTime = onTime && std::abs (steps - std::round (steps)) * samplesPerStep <= 1.0;
+            }
+        check (onTime, blocks + juce::String (host.count (true)) + " notes, each within a sample of a sixteenth");
+        check (host.loudest == 0.0f, blocks + "it makes no sound");
         host.head.playing = false;
-        host.play (4);
-        check (host.count (true) == host.count (false), "blocks of " + juce::String (size) + ": stopping leaves nothing sounding");
+        host.play (2);
+        check (host.nothingSounding(), blocks + "stopping leaves nothing sounding");
     }
+    const auto playUntilSounding = [] (Host& host)
+    {
+        for (int i = 0; i < 2000 && host.nothingSounding(); ++i)
+            host.play (1);
+        return ! host.nothingSounding();
+    };
     {
         Host host (*plugin, 512);
-        host.play (1);
+        const auto was = playUntilSounding (host);
         parameter (*plugin, "Bypass")->setValue (1.0f);
-        host.play (40);
-        check (host.count (true) == 1 && host.count (false) == 1, "bypassing mid-note ends it, and nothing more comes");
+        const auto before = host.count (true);
+        host.play (200);
+        check (was && host.nothingSounding() && host.count (true) == before, "bypassing mid-note ends it, and nothing more comes");
         parameter (*plugin, "Bypass")->setValue (0.0f);
+        host.head.playing = false;
+        host.play (2);
     }
     {
         Host host (*plugin, 512);
-        host.play (1);
+        const auto was = playUntilSounding (host);
         plugin->releaseResources();
         plugin->prepareToPlay (sampleRate, 512);
         host.head.playing = false;
         host.play (2);
-        check (host.count (true) == host.count (false), "switched off mid-note and on again, the note gets its end");
+        check (was && host.nothingSounding(), "switched off mid-note and on again, the note gets its end");
     }
     {
         Host host (*plugin, 512);
         host.head.playing = false;
-        host.play (40, true);
+        host.play (40, 72);
         check (host.heard.getNumEvents() == 0, "stopped, it sends nothing, and doesn't pass on a note it was sent");
         parameter (*plugin, "Run")->setValue (1.0f);
-        host.play (100);
-        check (host.count (true) >= 9, "stopped with Run on, notes keep coming");
+        host.play (600);
+        check (host.count (true) > 5, "stopped with Run on, notes keep coming");
+        parameter (*plugin, "Run")->setValue (0.0f);
+        host.play (2);
+        check (host.nothingSounding(), "Run off leaves nothing sounding");
+    }
+    {
+        Host plain (*plugin, 512), up (*plugin, 512);
+        plugin->setPlayHead (&plain.head);
+        plain.play (600);
+        plain.head.playing = false;
+        plain.play (1);
+        plugin->setPlayHead (&up.head);
+        up.play (600, 62);
+        up.head.playing = false;
+        up.play (1);
+        auto same = plain.count (true) > 5 && plain.count (true) == up.count (true);
+        std::vector<int> a, b;
+        for (const auto* e : plain.heard) if (e->message.isNoteOn()) a.push_back (e->message.getNoteNumber() + 2);
+        for (const auto* e : up.heard) if (e->message.isNoteOn()) b.push_back (e->message.getNoteNumber());
+        check (same && a == b, "a D3 sent in moves everything up two semitones");
+    }
+    {
+        parameter (*plugin, "Speed")->setValue (0.7f);
+        parameter (*plugin, "Quantize")->setValue (0.0f);
+        Host first (*plugin, 512);
+        first.play (800);
         juce::MemoryBlock saved;
         plugin->getStateInformation (saved);
-        const auto reopened = format.createInstanceFromDescription (*found[0], sampleRate, 512, error);
+        const auto reopened = load();
         reopened->setStateInformation (saved.getData(), (int) saved.getSize());
-        check (parameter (*reopened, "Run")->getValue() > 0.5f, "Run is saved with the project");
+        Host second (*reopened, 512);
+        second.play (800);
+        check (first.count (true) > 10 && first.notes() == second.notes(), "a reopened project plays the same notes");
     }
 }
 
-void checkClip()
+// Edits of every kind while it plays.
+void checkEdits()
 {
-    juce::MidiFile midi;
-    juce::FileInputStream stream (fd17::writeTestClip());
-    check (stream.openedOk() && midi.readFrom (stream), "the clip to drag is a MIDI file");
-    check (midi.getNumTracks() == 1 && midi.getTimeFormat() == 960, "with one track, at 960 ticks a beat");
-    if (midi.getNumTracks() != 1)
-        return;
-    int notes = 0;
-    for (const auto* e : *midi.getTrack (0))
-        notes += e->message.isNoteOn() ? 1 : 0;
-    check (notes == 16 && midi.getLastTimestamp() == 3840.0, "sixteen notes, exactly one bar");
+    Processor processor;
+    Host host (processor, 256);
+    fd17::Rng rng (4);
+    for (int i = 0; i < 3000; ++i)
+    {
+        processor.edit ([&] (fd17::Patch& p)
+        {
+            switch (rng.range (0, 6))
+            {
+                case 0: fd17::addWire (p, rng.bipolar(), rng.bipolar()); break;
+                case 1: fd17::removeWire (p, rng.range (0, 7)); break;
+                case 2: p.nodeCount = rng.range (1, fd17::maxNodes); break;
+                case 3: p.x.freq = rng.uniform(); break;
+                case 4: p.scale = rng.range (0, 11); break;
+                case 5: p.nodes[(size_t) rng.range (0, 11)].muted = rng.range (0, 1) == 1; break;
+                default: p.y.sync = ! p.y.sync; break;
+            }
+        });
+        host.play (1);
+    }
+    host.head.playing = false;
+    host.play (2);
+    check (host.count (true) > 50 && host.nothingSounding(), "3,000 edits while playing leave nothing sounding");
+
+    const auto patch = processor.shownPatch();
+    check (fd17::patchFromXml (*fd17::toXml (patch)) == patch, "a patch comes back from XML the same");
 }
 
-void screenshot (const juce::File& folder)
+void runMessages (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }
+
+void screenshot (juce::AudioProcessorEditor& editor, const juce::File& file)
 {
-    fd17::Processor processor;
-    const std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());
-    juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
-    const auto file = folder.getChildFile ("ui-routing-test.png");
+    runMessages (80);
     file.deleteFile();
     if (const auto stream = file.createOutputStream())
-        juce::PNGImageFormat().writeImageToStream (editor->createComponentSnapshot (editor->getLocalBounds(), true, 1.5f), *stream);
-    check (file.existsAsFile(), "the window draws");
+        juce::PNGImageFormat().writeImageToStream (editor.createComponentSnapshot (editor.getLocalBounds(), true, 1.5f), *stream);
+    check (file.existsAsFile(), "drew " + file.getFileName());
+}
+
+// Plays and draws frames together, so trails and flashes are there.
+void animate (Host& host, fd17::Panel& panel, int frames)
+{
+    for (int i = 0; i < frames; ++i)
+    {
+        host.play (2);
+        panel.field.advance (1024.0 / sampleRate);
+    }
+    panel.refresh();
+}
+
+void checkWindow (const juce::File& folder)
+{
+    Processor processor;
+    const std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());
+    auto& panel = dynamic_cast<fd17::Editor&> (*editor).panel;
+    Host host (processor, 512);
+    animate (host, panel, 120);
+    screenshot (*editor, folder.getChildFile ("ui-start.png"));
 }
 
 } // namespace
@@ -198,8 +293,8 @@ int main (int argc, char* argv[])
     const auto output = here.getChildFile (juce::String (argv[2]));
     output.createDirectory();
     checkHosted (here.getChildFile (juce::String (argv[1])));
-    checkClip();
-    screenshot (output);
+    checkEdits();
+    checkWindow (output);
     std::cout << (failures == 0 ? juce::String ("all checks passed") : juce::String (failures) + " checks failed") << std::endl;
     return failures;
 }

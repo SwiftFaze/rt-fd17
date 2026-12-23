@@ -90,7 +90,8 @@ inline Patch startingPatch()
     Patch p;
     p.x.freq = freqOfCycle (6); // two bars
     p.y.freq = freqOfCycle (5); // three bars
-    p.x.phase = p.y.phase = 0.5f;
+    p.x.phase = 0.33f; // close enough together to read as a ribbon
+    p.y.phase = 0.42f;
     const int steps[maxNodes] { 0, 2, 4, 5, 7, 3, 1, -2, 6, 8, -5, 9 };
     for (int i = 0; i < maxNodes; ++i)
         p.nodes[(size_t) i].step = steps[i];

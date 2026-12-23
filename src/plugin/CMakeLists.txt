@@ -6,9 +6,19 @@ FetchContent_Declare(juce
     GIT_SHALLOW ON)
 FetchContent_MakeAvailable(juce)
 
+juce_add_binary_data(fd17_fonts NAMESPACE fonts SOURCES
+    ${CMAKE_SOURCE_DIR}/assets/fonts/ArchivoExpanded-ExtraBold.ttf
+    ${CMAKE_SOURCE_DIR}/assets/fonts/Archivo-Medium.ttf
+    ${CMAKE_SOURCE_DIR}/assets/fonts/MartianMono-Medium.ttf)
+
 set(FD17_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/Controls.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Processor.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/Field.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Panes.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Parameters.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Processor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Style.cpp)
 
 set(FD17_DEFINITIONS
     JUCE_WEB_BROWSER=0
@@ -31,7 +41,7 @@ juce_add_plugin(RtFd17
 target_sources(RtFd17 PRIVATE ${FD17_SOURCES})
 target_compile_definitions(RtFd17 PUBLIC ${FD17_DEFINITIONS})
 target_link_libraries(RtFd17
-    PRIVATE fd17_dsp juce::juce_audio_utils
+    PRIVATE fd17_dsp fd17_fonts juce::juce_audio_utils
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
 # Loads the built .vst3 the way a DAW does and checks the notes it sends.
@@ -39,4 +49,4 @@ juce_add_console_app(fd17_hostcheck PRODUCT_NAME "fd17_hostcheck")
 target_sources(fd17_hostcheck PRIVATE ${CMAKE_SOURCE_DIR}/tools/HostCheck.cpp ${FD17_SOURCES})
 target_compile_definitions(fd17_hostcheck PRIVATE ${FD17_DEFINITIONS} JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1)
 target_link_libraries(fd17_hostcheck
-    PRIVATE fd17_dsp juce::juce_audio_utils juce::juce_recommended_config_flags)
+    PRIVATE fd17_dsp fd17_fonts juce::juce_audio_utils juce::juce_recommended_config_flags)

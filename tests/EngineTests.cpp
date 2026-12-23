@@ -3,6 +3,7 @@
 #include "Harness.h"
 #include "dsp/Engine.h"
 #include "dsp/Rng.h"
+#include "dsp/WireEdit.h"
 
 #include <chrono>
 #include <map>
@@ -521,6 +522,50 @@ TEST (anything, "1,000 random patches, stopped, looped and changed at random, le
             CHECK (h.pitch >= 0 && h.pitch <= 127 && (! h.on || (h.velocity >= 1 && h.velocity <= 127)));
     }
     CHECK (notes > 10000);
+}
+
+//== Wires by hand
+
+TEST (grabs, "an end is picked before a body, and nothing further than the reach")
+{
+    const auto p = startingPatch(); // uprights at -0.55 and 0.55
+    CHECK (grabAt (p, -0.55f, -0.94f, 300, 200, 9).part == WirePart::Soft);
+    CHECK (grabAt (p, 0.55f, 0.94f, 300, 200, 9).part == WirePart::Loud && grabAt (p, 0.55f, 0.94f, 300, 200, 9).wire == 1);
+    CHECK (grabAt (p, 0.57f, 0.1f, 300, 200, 9).part == WirePart::Body);
+    CHECK (grabAt (p, 0.0f, 0.0f, 300, 200, 9).wire == -1);
+}
+
+TEST (wireEdits, "wires stay in the field, keep their shape when moved, and never get too short")
+{
+    Rng rng (3);
+    auto p = startingPatch();
+    for (int i = 0; i < 20000; ++i)
+    {
+        auto& w = p.wires[(size_t) rng.range (0, 1)];
+        const auto before = w.length();
+        const auto body = rng.range (0, 1) == 0;
+        if (body)
+            moveBody (w, rng.bipolar() * 3.0f, rng.bipolar() * 3.0f);
+        else
+            moveEnd (w, rng.range (0, 1) ? WirePart::Soft : WirePart::Loud, rng.bipolar() * 1.5f, rng.bipolar() * 1.5f);
+        CHECK (! body || std::abs (w.length() - before) < 1.0e-3f);
+        CHECK (w.length() >= shortestWire * 0.98f);
+        for (const auto v : { w.softX, w.softY, w.loudX, w.loudY })
+            CHECK (std::abs (v) <= 1.0f + 1.0e-5f);
+    }
+}
+
+TEST (wireCount, "wires can be added up to eight, and removed from the middle")
+{
+    auto p = startingPatch();
+    for (int i = 2; i < maxWires; ++i)
+        CHECK (addWire (p, (float) i * 0.1f, 0.0f) == i);
+    CHECK (addWire (p, 0.0f, 0.0f) == -1 && p.wireCount == maxWires);
+    const auto third = p.wires[2];
+    removeWire (p, 1);
+    CHECK (p.wireCount == maxWires - 1 && p.wires[1] == third);
+    removeWire (p, 99);
+    CHECK (p.wireCount == maxWires - 1);
 }
 
 TEST (allocates, "playing never allocates")

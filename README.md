@@ -4,8 +4,10 @@ A MIDI generator for Ableton Live, a sibling of
 [RT-TOIL](https://github.com/SwiftFaze/rt-toil). Nodes drift around a field and pluck wires
 stretched across it. Every pluck is a note.
 
-So far there is only a routing test: a steady C3, to check that Live takes our MIDI. The
-design is in `docs/design.md`, with a plan for each step in `docs/plans`.
+It makes no sound itself: put it on a MIDI track, and on the synth's track set `MIDI From`
+to that track, then to RT-FD17, with Monitor on In.
+
+The design is in `docs/design.md`, with a plan for each step in `docs/plans`.
 
 ## Building
 

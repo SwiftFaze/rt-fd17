@@ -72,6 +72,15 @@ void Library::setLightTheme (bool light)
     save (settingsFile, *file);
 }
 
+float Library::railOpacity() const { return juce::jlimit (0.0f, 1.0f, (float) load (settingsFile)->getDoubleAttribute ("railOpacity", 1.0)); }
+
+void Library::setRailOpacity (float opacity)
+{
+    const auto file = load (settingsFile);
+    file->setAttribute ("railOpacity", opacity);
+    save (settingsFile, *file);
+}
+
 RollSettings Library::rollSettings() const { return rollSettingsFromXml (load (settingsFile)->getChildByName ("Random")); }
 
 void Library::setRollSettings (const RollSettings& settings)

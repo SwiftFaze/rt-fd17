@@ -7,6 +7,20 @@
 namespace fd17
 {
 
+// The caution stripes at the foot of the obi. They crawl while the mouse is over it.
+class Chevrons : public juce::Component,
+                 private juce::Timer
+{
+public:
+    Chevrons() { setInterceptsMouseClicks (false, false); }
+    void paint (juce::Graphics&) override;
+    void crawl() { startTimerHz (60); }
+
+private:
+    void timerCallback() override;
+    float offset = 0.0f, speed = 0.0f;
+};
+
 // The red spine down the left side. All of it is the Random button. Held down it turns
 // ink with red letters. After a roll, RANDOM spins like a slot reel and its letters land
 // one by one, from R to M.
@@ -15,44 +29,16 @@ class Obi : public juce::Button
 public:
     Obi();
     void paintButton (juce::Graphics&, bool over, bool down) override;
+    void resized() override;
     void mouseEnter (const juce::MouseEvent&) override;
     void setRoll (double elapsedMs); // since the roll; past the end, at rest
-    std::function<void()> onEnter;
 
 private:
     double roll = 1.0e9;
+    Chevrons chevrons;
 };
 
-// The caution chevrons at its foot, which switch between dark and light. They crawl
-// while the mouse is over them.
-class Chevrons : public juce::Button,
-                 private juce::Timer
-{
-public:
-    Chevrons();
-    void paintButton (juce::Graphics&, bool over, bool down) override;
-    void mouseEnter (const juce::MouseEvent&) override;
-    void crawl() { startTimerHz (60); }   // the obi is under the mouse: crawl with it
-    std::function<bool()> crawlWhile;    // and keep crawling while this says so
-
-private:
-    void timerCallback() override;
-    float offset = 0.0f, speed = 0.0f;
-};
-
-// How few and how many notes a bar Random aims for.
-class DensityDial : public Dial
-{
-public:
-    DensityDial (Processor&, bool most);
-    void refresh();
-
-private:
-    Processor& processor;
-    const bool most;
-};
-
-// Over the field and the shelves while the host has the plugin switched off. Clicks go
+// Over everything that makes notes while the host has the plugin switched off. Clicks go
 // through: it can still be edited.
 class SwitchedOff : public juce::Component
 {
@@ -80,11 +66,12 @@ public:
     Field field;
     HistoryStrip& strip() { return history; }
     void showSettings (bool);
+    void showOnlyField (bool); // it fills the window, to be looked at
 
 private:
     void timerCallback() override { refresh(); }
 
-    // The roll: the obi's reel, the number rolling like an odometer and the wires drawing
+    // The roll: the obi's reel, the number rolling like an odometer and the rails drawing
     // themselves in. It starts when the roll lands.
     static constexpr double rollLength = 700.0;
     void roll();
@@ -100,42 +87,29 @@ private:
     double rollStarted = -1.0, frozenRoll = -1.0;
     bool rollQueued = false;
 
-    // A section's dice and lock.
-    struct SectionButtons
-    {
-        SectionButtons (const juce::String& what);
-        juce::String what;
-        IconButton dice, lock;
-    };
-    std::array<SectionButtons, numDice> sections { SectionButtons { "motion" }, SectionButtons { "wires" }, SectionButtons { "pitches" }, SectionButtons { "notes" }, SectionButtons { "chords" } };
+    void showBox(); // of what's picked in the field
     void showFavourites();
     void showScales();
     void showRoots();
 
     Processor& processor;
     Look look;
-    juce::Image texture;
     Sound shown;
     bool shownIsFavourite = false;
 
     Obi obi;
-    Chevrons chevrons;
     IconButton back, forward, star, list, reset, gear;
-    HostDial transpose, speed;
-    OutlineButton run, free;
+    OutlineButton hideUi, run, free;
     juce::ButtonParameterAttachment runAttachment, freeAttachment;
 
-    OutlineButton scale, root;
-    IconButton scaleLock, rootLock;
-    void showLock (IconButton&, Section, const juce::String& what);
-    PitchBars pitches;
-    WirePane wire;
-    HostDial quantize, strength, length, motion, velocityMin, velocityMax;
-    LfoPane x, y;
+    PitchList pitches;
+    NodeBox nodeBox;
+    RailBox railBox;
+    SectionButtons motion, harmony;
+    LfoRow x, y;
+    HostDial speed;
     PatchDial spin, nodes, bunch, solo, loose;
     ChordPane chords;
-    DensityDial fewest, most;
-    Segments landing;
     HistoryStrip history;
     DragTile dragOut;
 

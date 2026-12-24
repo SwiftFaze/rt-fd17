@@ -3,6 +3,7 @@
 #include "Harness.h"
 #include "dsp/Engine.h"
 #include "dsp/Rng.h"
+#include "dsp/Camera.h"
 #include "dsp/WireEdit.h"
 
 #include <chrono>
@@ -123,6 +124,9 @@ Patch randomPatch (Rng& rng)
     p.wireCount = rng.range (0, maxWires);
     for (auto& w : p.wires)
         w = { rng.bipolar(), rng.bipolar(), rng.bipolar(), rng.bipolar(), rng.range (-24, 24), rng.uniform(), rng.bipolar() * 2.0f, (Direction) rng.range (0, 2), rng.range (0, 1) ? (Part) rng.range (0, 2) : Part::Melody };
+    for (auto& w : p.wires)
+        if (w.width = rng.range (0, 3) == 0 ? 0.0f : rng.uniform() * widestRail; rng.range (0, 3) != 0)
+            placeRail (w, rng.range (0, 1) == 0, rng.bipolar());
     if (rng.range (0, 1))
         p.spin = rng.range (-fastestSpin, fastestSpin);
     auto& h = p.harmony;
@@ -417,6 +421,84 @@ TEST (pitches, "the wire's pitch is added and brought back into the scale")
     CHECK (q.ons().size() == 1 && q.ons()[0].pitch == 63);
 }
 
+//== Rails
+
+// The pendulum with a rail for its wire: in at beat 0.4 and out at 0.6, then back at 1.4.
+Player railed (float width = 0.2f)
+{
+    auto p = pendulum();
+    p.patch.wires[0].width = width;
+    placeRail (p.patch.wires[0], true, 0.5f);
+    return p;
+}
+
+TEST (railHolds, "a note starts when a node enters a rail, and rings for Length after it leaves")
+{
+    auto p = railed();
+    p.play (4.0);
+    const auto ons = p.ons();
+    CHECK (ons.size() == 2 && std::abs (ons[0].sample - 9600) <= 1 && std::abs (ons[1].sample - 33600) <= 1);
+    for (const auto& h : ons)
+        CHECK (std::abs (h.length - (4800 + 6000)) <= 25); // inside, and a sixteenth
+    CHECK (p.heard.size() == 4 && ! p.heard[1].on && std::abs (p.heard[1].sample - 20400) <= 25 && p.paired());
+
+    auto turns = railed (0.6f); // from 0.6 to 1.2 is out of the field: it turns round inside
+    placeRail (turns.patch.wires[0], true, 0.9f);
+    CHECK (turns.patch.wires[0].softX == 0.7f);
+    turns.play (4.0);
+    CHECK (turns.ons().size() == 1 && std::abs (turns.ons()[0].sample - 9600) <= 1 && std::abs (turns.ons()[0].length - (28800 + 6000)) <= 25);
+
+    auto late = railed(); // Quantize starts it after the node has left
+    late.settings.grid = 1.0;
+    late.play (1.5);
+    CHECK (late.ons().size() == 1 && late.ons()[0].sample == 24000 && late.ons()[0].length == 6000);
+
+    auto level = pendulum(); // up and down through a level one, from the bottom at its loud, left side
+    std::swap (level.patch.x, level.patch.y);
+    level.patch.wires[0].width = 0.2f;
+    placeRail (level.patch.wires[0], false, 0.5f);
+    level.play (4.0);
+    CHECK (level.ons().size() == 2 && level.ons()[0].velocity == 75 && std::abs (level.ons()[0].length - 10800) <= 25);
+}
+
+TEST (railLine, "a rail with no width is hit and let go at once, as a wire is")
+{
+    auto line = railed (0.0f), wire = pendulum();
+    wire.patch.wires[0].softY = -0.99f;
+    wire.patch.wires[0].loudY = 0.99f;
+    line.play (16.0);
+    wire.play (16.0);
+    CHECK (line.heard == wire.heard && line.ons()[0].length == 6000);
+    auto slanted = pendulum(), wide = pendulum(); // width is only a rail's
+    wide.patch.wires[0].width = 0.5f;
+    slanted.play (16.0);
+    wide.play (16.0);
+    CHECK (slanted.heard == wide.heard);
+}
+
+TEST (railSides, "a one-way rail is entered from one side only, and left by either")
+{
+    for (const auto d : { Direction::Forward, Direction::Backward })
+    {
+        auto p = railed();
+        p.patch.wires[0].direction = d;
+        p.play (4.0);
+        CHECK (p.ons().size() == 1 && std::abs (p.ons()[0].sample - (d == Direction::Forward ? 33600 : 9600)) <= 1); // Forward is from the right
+    }
+}
+
+TEST (hitsShown, "the window hears of every hit, the skipped ones too, with how long it rings")
+{
+    auto p = railed();
+    p.block (10000);
+    CHECK (p.engine.numHits() == 1 && ! p.engine.hits()[0].missed && ! p.engine.hits()[0].forward && std::abs (p.engine.hits()[0].inside - 0.2f) < 0.002f
+           && p.engine.hits()[0].rings == 0.25f && std::abs (p.engine.hits()[0].where - 0.5f) < 1.0e-3f);
+    auto never = railed();
+    never.patch.wires[0].chance = 0.0f;
+    never.block (10000);
+    CHECK (never.engine.numHits() == 1 && never.engine.hits()[0].missed && never.heard.empty());
+}
+
 //== Notes in
 
 TEST (latch, "a note in moves everything, stays, and is forgotten on stop and start")
@@ -458,8 +540,10 @@ TEST (blockSizes, "the same notes to the sample at any block size")
         p.patch.bunch = 3;
         p.patch.loose = 0.7f;
         p.patch.harmony.follow = 0.5f;
-        addWire (p.patch, 0.1f, 0.0f);
-        addWire (p.patch, -0.1f, 0.0f);
+        addWire (p.patch, 0.1f);
+        addWire (p.patch, -0.1f);
+        p.patch.wires[1].width = 0.5f;
+        turnWire (p.patch.wires[1]);
         p.patch.wires[2].part = Part::Chord;
         p.patch.wires[3].part = Part::Bass;
         p.bpm = 137.0;
@@ -710,6 +794,23 @@ TEST (chordsOnTheLine, "a chord wire plays the chord of the moment, on its line,
     CHECK (missed.ons().size() == 3);
 }
 
+TEST (railChord, "a chord rail is struck again while a node stays inside")
+{
+    const auto strikes = [] (float width)
+    {
+        auto p = chords();
+        p.patch.harmony.lasts = 0; // every two beats
+        p.patch.x.freq = freqOfCycle (4); // 16 beats from side to side
+        p.patch.wires[0].width = width;
+        placeRail (p.patch.wires[0], true, 0.6f);
+        p.play (16.0);
+        p.stop();
+        CHECK (p.paired());
+        return p.ons().size() / 3;
+    };
+    CHECK (strikes (0.0f) == 3 && strikes (0.8f) == 4); // at 0, then after 2.4 and 5.6; or at 0, 2, 4 and 6
+}
+
 TEST (chordsFromNodes, "a chord is built on the pitch of the node that hit the wire, and the bass fits it")
 {
     auto p = chords();
@@ -889,19 +990,18 @@ TEST (bunches, "a bunch strikes a wire as one loose chord, on the grid or off it
 
 //== Wires by hand
 
-TEST (grabs, "an end is picked before a body, and nothing further than the reach")
+Patch oldWires() // as projects from before rails have them
 {
-    const auto p = startingPatch(); // uprights at -0.55 and 0.55
-    CHECK (grabAt (p, -0.55f, -0.94f, 300, 200, 9).part == WirePart::Soft);
-    CHECK (grabAt (p, 0.55f, 0.94f, 300, 200, 9).part == WirePart::Loud && grabAt (p, 0.55f, 0.94f, 300, 200, 9).wire == 1);
-    CHECK (grabAt (p, 0.57f, 0.1f, 300, 200, 9).part == WirePart::Body);
-    CHECK (grabAt (p, 0.0f, 0.0f, 300, 200, 9).wire == -1);
+    auto p = startingPatch();
+    for (int w = 0; w < 2; ++w)
+        p.wires[(size_t) w] = { w == 0 ? -0.55f : 0.55f, -0.95f, w == 0 ? -0.55f : 0.55f, 0.95f };
+    return p;
 }
 
 TEST (wireEdits, "wires stay in the field, keep their shape when moved, and never get too short")
 {
     Rng rng (3);
-    auto p = startingPatch();
+    auto p = oldWires();
     for (int i = 0; i < 20000; ++i)
     {
         auto& w = p.wires[(size_t) rng.range (0, 1)];
@@ -918,12 +1018,58 @@ TEST (wireEdits, "wires stay in the field, keep their shape when moved, and neve
     }
 }
 
-TEST (wireCount, "wires can be added up to eight, and removed from the middle")
+TEST (camera, "a place seen on the front of the box is found again, and the box always fits")
+{
+    Rng rng (5);
+    Camera camera;
+    for (int i = 0; i < 20000; ++i)
+    {
+        const auto wide = 400.0f + 900.0f * rng.uniform(), high = 400.0f + 500.0f * rng.uniform();
+        camera.aim ({ rng.bipolar() * Camera::mostYaw, rng.bipolar() * Camera::mostPitch, rng.uniform() });
+        camera.fit (0.0f, wide, high);
+        const Place p { rng.bipolar() * Camera::halfWide, rng.bipolar() * Camera::halfHigh, -Camera::halfDeep };
+        const auto s = camera.see (p);
+        const auto q = camera.onFront (s);
+        const auto again = camera.see (q);
+        CHECK (std::hypot (s.x - again.x, s.y - again.y) < 0.1f);
+        CHECK (std::hypot (p.x - q.x, p.y - q.y) < 0.5f || std::abs (camera.aimed().yaw) > 1.0f || std::abs (camera.aimed().pitch) > 1.0f); // unless it's nearly edge on
+        CHECK (s.x > 0.0f && s.x < wide && s.y > 0.0f && s.y < high);
+    }
+    camera.aim (Camera::Angle::front());
+    camera.fit (0.0f, 900.0f, 600.0f);
+    const auto low = camera.see ({ 0.0f, 0.0f, Camera::halfDeep }), high = camera.see ({ 0.0f, 0.0f, -Camera::halfDeep });
+    CHECK (std::abs (low.x - high.x) < 1.0e-3f && std::abs (low.y - high.y) < 1.0e-3f); // depth doesn't show
+}
+
+TEST (railEdits, "rails stay rails and inside the field, however they're moved, widened and turned")
+{
+    Rng rng (8);
+    auto p = startingPatch();
+    auto& w = p.wires[0];
+    for (int i = 0; i < 20000; ++i)
+    {
+        switch (rng.range (0, 2))
+        {
+            case 0: moveBody (w, rng.bipolar() * 3.0f, rng.bipolar() * 3.0f); break;
+            case 1: setWidth (w, rng.bipolar() * 1.5f); break;
+            default: turnWire (w); break;
+        }
+        CHECK (w.isRail() && w.isUpright() != w.isLevel() && w.width >= 0.0f && w.width <= widestRail && std::abs (w.middle()) + w.half() <= 1.0f + 1.0e-5f);
+    }
+    auto old = oldWires().wires[1]; // the rail that's most like it
+    turnWire (old);
+    CHECK (old.isUpright() && old.middle() == 0.55f && old.width == 0.0f);
+    turnWire (old);
+    CHECK (old.isLevel() && old.middle() == 0.55f);
+    CHECK (std::abs (widestGap (startingPatch()) - 0.04f) < 0.01f && widestGap ({}) == 0.0f);
+}
+
+TEST (wireCount, "rails can be added up to eight, and removed from the middle")
 {
     auto p = startingPatch();
     for (int i = 2; i < maxWires; ++i)
-        CHECK (addWire (p, (float) i * 0.1f, 0.0f) == i);
-    CHECK (addWire (p, 0.0f, 0.0f) == -1 && p.wireCount == maxWires);
+        CHECK (addWire (p, (float) i * 0.1f) == i);
+    CHECK (addWire (p, 0.0f) == -1 && p.wireCount == maxWires);
     const auto third = p.wires[2];
     removeWire (p, 1);
     CHECK (p.wireCount == maxWires - 1 && p.wires[1] == third);
@@ -962,7 +1108,11 @@ TEST (speed, "the busiest patch takes under 1% of a core")
     p.patch.x.fm = p.patch.y.fm = p.patch.x.am = p.patch.y.am = 1.0f;
     p.patch.spin = 5;
     for (auto& w : p.patch.wires)
+    {
         w.chance = 1.0f;
+        w.width = 0.3f;
+        placeRail (w, rng.range (0, 1) == 0, rng.bipolar());
+    }
     p.settings.speed = 4.0;
     p.bpm = 180.0;
     const auto started = std::chrono::steady_clock::now();

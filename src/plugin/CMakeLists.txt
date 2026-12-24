@@ -15,11 +15,13 @@ set(FD17_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Controls.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Editor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Field.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/FieldPaint.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/HistoryStrip.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Library.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Panes.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Parameters.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Processor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/ReducedMotion.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Settings.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Style.cpp)
 

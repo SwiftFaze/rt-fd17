@@ -16,6 +16,7 @@ public:
     void show();                   // reads the settings as they are now
     void refresh();                // the locks
     std::function<void()> onClose; // Escape
+    std::function<void (bool)> onLight;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -54,10 +55,11 @@ private:
     void save();
 
     Processor& processor;
+    RangeBar density;
     Range nodes, wires, octaves, voices;
     std::array<OutlineButton, 3> waves;
     std::array<OutlineButton, chordBeats.size()> lasts;
-    Segments bend, spin, bunches, wireLength, chords, bass, source;
+    Segments landing, bend, spin, bunches, railWidth, chords, bass, source, theme;
     std::vector<std::unique_ptr<Change>> changes;
     OutlineButton defaults;
 };

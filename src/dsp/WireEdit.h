@@ -1,55 +1,13 @@
 #pragma once
 
-// Moving wires by hand, in field units. No drawing, so it can be tested.
+// Moving rails and older wires by hand, in field units. No drawing, so it can be tested.
 
 #include "Patch.h"
 
 namespace fd17
 {
 
-enum class WirePart { None, Soft, Loud, Body };
-
-struct Grab
-{
-    int wire = -1;
-    WirePart part = WirePart::None;
-};
-
-inline float distanceTo (const Wire& w, float x, float y, float scaleX, float scaleY)
-{
-    const auto dx = (w.loudX - w.softX) * scaleX, dy = (w.loudY - w.softY) * scaleY;
-    const auto px = (x - w.softX) * scaleX, py = (y - w.softY) * scaleY;
-    const auto along = std::clamp ((px * dx + py * dy) / std::max (1.0e-6f, dx * dx + dy * dy), 0.0f, 1.0f);
-    return std::hypot (px - along * dx, py - along * dy);
-}
-
-// What's under a point: ends before bodies, the nearest first. scaleX and scaleY are pixels
-// for a field unit, reach is in pixels.
-inline Grab grabAt (const Patch& p, float x, float y, float scaleX, float scaleY, float reach)
-{
-    Grab found;
-    auto nearest = reach;
-    for (int i = 0; i < p.wireCount; ++i)
-    {
-        const auto& w = p.wires[(size_t) i];
-        const auto soft = std::hypot ((x - w.softX) * scaleX, (y - w.softY) * scaleY);
-        const auto loud = std::hypot ((x - w.loudX) * scaleX, (y - w.loudY) * scaleY);
-        if (std::min (soft, loud) <= nearest)
-        {
-            nearest = std::min (soft, loud);
-            found = { i, soft < loud ? WirePart::Soft : WirePart::Loud };
-        }
-    }
-    if (found.wire >= 0)
-        return found;
-    for (int i = 0; i < p.wireCount; ++i)
-        if (const auto d = distanceTo (p.wires[(size_t) i], x, y, scaleX, scaleY); d <= nearest)
-        {
-            nearest = d;
-            found = { i, WirePart::Body };
-        }
-    return found;
-}
+enum class WirePart { Soft, Loud };
 
 // Moves one end, staying in the field and never closer than shortestWire to the other.
 inline void moveEnd (Wire& w, WirePart part, float x, float y)
@@ -65,9 +23,12 @@ inline void moveEnd (Wire& w, WirePart part, float x, float y)
     ey = y;
 }
 
-// Moves the whole wire, stopping at the edge of the field without changing shape.
+// Moves the whole wire, stopping at the edge of the field without changing shape. A rail only
+// goes sideways, or up and down.
 inline void moveBody (Wire& w, float dx, float dy)
 {
+    if (w.isRail())
+        return placeRail (w, w.isUpright(), w.middle() + (w.isUpright() ? dx : dy));
     dx = std::clamp (dx, -1.0f - std::min (w.softX, w.loudX), 1.0f - std::max (w.softX, w.loudX));
     dy = std::clamp (dy, -1.0f - std::min (w.softY, w.loudY), 1.0f - std::max (w.softY, w.loudY));
     w.softX += dx;
@@ -76,18 +37,61 @@ inline void moveBody (Wire& w, float dx, float dy)
     w.loudY += dy;
 }
 
-// An upright wire around a point. Returns its index, or -1 when there's no room.
-inline int addWire (Patch& p, float x, float y)
+// Both edges of a rail go in or out. Close to nothing is a plain line. Near the field's edge
+// it makes room for itself.
+inline void setWidth (Wire& w, float width)
+{
+    if (! w.isRail())
+        return;
+    w.width = width < 0.015f ? 0.0f : std::min (width, widestRail);
+    placeRail (w, w.isUpright(), w.middle());
+}
+
+// An upright rail goes level and the other way round. An older wire becomes the rail that's
+// most like it.
+inline void turnWire (Wire& w)
+{
+    if (w.isRail())
+        return placeRail (w, ! w.isUpright(), w.middle());
+    const auto upright = std::abs (w.loudY - w.softY) >= std::abs (w.loudX - w.softX);
+    w.width = 0.0f;
+    placeRail (w, upright, 0.5f * (upright ? w.softX + w.loudX : w.softY + w.loudY));
+}
+
+// An upright rail through a point. Returns its index, or -1 when there's no room.
+inline int addWire (Patch& p, float x)
 {
     if (p.wireCount >= maxWires)
         return -1;
     Wire w;
-    w.softX = w.loudX = 0.0f;
-    w.softY = -0.35f;
-    w.loudY = 0.35f;
-    moveBody (w, x, y);
+    w.width = 0.12f;
+    placeRail (w, true, x);
     p.wires[(size_t) p.wireCount] = w;
     return p.wireCount++;
+}
+
+// The middle of the widest stretch no upright rail is in.
+inline float widestGap (const Patch& p)
+{
+    auto from = -1.0f, middle = 0.0f, widest = 0.0f;
+    for (;;)
+    {
+        auto next = 1.0f, after = 1.0f;
+        for (int i = 0; i < p.wireCount; ++i)
+            if (const auto& w = p.wires[(size_t) i]; w.isUpright() && w.middle() + w.half() > from && w.middle() - w.half() < next)
+            {
+                next = w.middle() - w.half();
+                after = w.middle() + w.half() + 0.001f;
+            }
+        if (next - from > widest)
+        {
+            widest = next - from;
+            middle = 0.5f * (from + next);
+        }
+        if (next >= 1.0f)
+            return middle;
+        from = std::max (from + 0.001f, after);
+    }
 }
 
 inline void removeWire (Patch& p, int index)

@@ -20,19 +20,19 @@ usable phrases fast, then being able to see and change why they happen.
 
 ## Positioning
 
-RT-TOIL's sibling. Nodes drift on two shared LFOs and pluck wires stretched across a field:
-you can watch why every note happened. The motion is NOD-E's idea; the wires are ours.
+RT-TOIL's sibling. Nodes drift on two shared LFOs and pass through rails that stand across a box:
+you can watch why every note happened. The motion is NOD-E's idea; the rails are ours.
 
 ## Operating Context
 
 On its own MIDI track in Live, with a synth on another track listening to it. It makes no
 sound itself. Mouse first, with keyboard shortcuts (R Random, arrows back and forward, F
-favourite, Delete removes a wire).
+favourite, Delete removes a rail, H hides all but the field, Escape lets go).
 
 ## Product Principles
 
 1. Random is the instrument; everything else explains or edits a roll.
-2. One page.
+2. One page, with what belongs to one node or rail shown when it's picked.
 3. Producer vocabulary. Names, not explanations.
 4. What you see is what plays: the field draws the engine's own positions.
 5. The same place in the song plays the same notes.

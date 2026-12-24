@@ -29,13 +29,14 @@ inline constexpr int highestDensity = 64;
 enum class Item
 {
     Wave, Freq, Phase, Vary, Amp, Surge, Swell, Spin, NodeCount,
-    WireCount, Place, Parts, WirePitch, Chance, WireLength, WireDirection,
+    WireCount, Place, Parts, WirePitch, Chance, WireLength, WireDirection, // WireLength is how long its notes ring
     NodePitch, Mutes,
     Quantize, Strength, Length, Motion, VelocityMin, VelocityMax, // by NoteControl
     Source, Progression, ChordCount, Lasts, Voices, Spread, ChordStrikes, ChordHold, BassStrikes, BassHold, Lift, Follow,
-    Bunch, Solo, Loose
+    Bunch, Solo, Loose,
+    RailWidth
 };
-inline constexpr int numItems = 39;
+inline constexpr int numItems = 40;
 
 enum class Often { Never, Sometimes, Always };
 struct RollSettings
@@ -49,9 +50,9 @@ struct RollSettings
     std::array<bool, 3> waves { true, true, true };            // by Wave
     int bend = 1;                                              // Surge and Swell: less, normal, more
     Often spin = Often::Sometimes, bunches = Often::Always;
-    int wireLength = 1;                                        // short, mixed, long
+    int railWidth = 1;                                         // of the melody's: narrow, mixed, wide
     Range octaves { -2, 2 };                                   // of the node pitches, from the root
-    Often chords = Often::Never, bass = Often::Sometimes;      // wires of their own
+    Often chords = Often::Never, bass = Often::Sometimes;      // rails of their own
     Range voices { 3, 4 };
     std::array<bool, chordBeats.size()> lasts { false, true, true, false };
     int source = 0;                                            // of the chords: the nodes, either, the progression
@@ -67,7 +68,7 @@ struct RollSettings
 
     bool operator== (const RollSettings& o) const
     {
-        return nodes == o.nodes && wires == o.wires && waves == o.waves && bend == o.bend && spin == o.spin && bunches == o.bunches && wireLength == o.wireLength
+        return nodes == o.nodes && wires == o.wires && waves == o.waves && bend == o.bend && spin == o.spin && bunches == o.bunches && railWidth == o.railWidth
             && octaves == o.octaves && chords == o.chords && bass == o.bass && voices == o.voices && lasts == o.lasts && source == o.source && changes == o.changes;
     }
 };

@@ -1,8 +1,8 @@
 # RT-FD17
 
 A MIDI generator for Ableton Live, a sibling of
-[RT-TOIL](https://github.com/SwiftFaze/rt-toil). Nodes drift around a field and pluck wires
-stretched across it. Every pluck is a note.
+[RT-TOIL](https://github.com/SwiftFaze/rt-toil). Nodes drift around a box and pass through
+rails that stand across it. Every pass is a note.
 
 It makes no sound itself: it plays another track's synth.
 
@@ -16,40 +16,49 @@ to hear it with Live stopped.
 Each is a sine, a triangle or a random path. Surge makes each node speed up and slow down by
 chance, and Swell makes it swing wider and narrower. Spin turns the whole field round its
 middle, either way. Speed slows everything, down to a sixteenth.
-When a node crosses a wire, its note plays. Where it hits sets how loud: the thin end of a
-wire is quiet, the thick end loud.
+When a node enters a rail its note starts, and when it leaves, the note lets go. Where it
+enters sets how loud: high up is loud. A level rail is loud at the right.
 
-**Wires.** Double-click to add one, up to eight. Drag it, or its ends, to move it, and press
-Delete to remove it. The picked wire's Pitch is added to every note played on it, Chance
-sets how often it answers, Length stretches its notes, and it can be hit from both sides or
-just one.
+Drag the empty part to turn the box, or press **Front** to see it flat. Opacity fades the
+rails and the grid. **Hide UI**, or `H`, fills the window with the
+field, and Escape brings the rest back.
 
-**Bunches.** Bunch sets how many nodes travel together, one just behind the other. They hit a
-wire almost at once, so single notes make a chord. Loose is how far apart they strike, and
-Quantize moves the whole chord, never the notes in it. The first few nodes, set by Solo, stay
+**Locking on.** Click a node, in the field or by its note in PITCH, and a reticle follows it. Its
+box has its pitch and mute, and what all notes share: Grid and Pull bring them to the
+beat, Length is a note value, By Speed makes faster nodes play shorter notes, and Velocity is a
+range from quiet to loud. Escape lets go.
+
+**Rails.** **+ Rail** adds one, up to eight. Click one to open its box and get
+its two handles: drag those to widen it, or its middle to move it. The wider it is, the longer
+a note holds. Pitch is added to every note played on it, Chance sets how often it answers,
+Ring how long its notes last after the node has left, and Plays From whether it listens to
+both sides or one. The corner button turns it upright or level, and Delete removes it. Wires in
+projects from before rails still play as they did, and that button makes a rail of one.
+
+**Bunches.** Bunch sets how many nodes travel together, one just behind the other. They reach a
+rail almost at once, so single notes make a chord. Loose is how far apart they strike, and
+Grid moves the whole chord, never the notes in it. The first few nodes, set by Solo, stay
 on their own for the melody. Lift takes those up in octaves.
 
-**Chord and bass wires.** A wire plays a part: Melody, Chord or Bass. A melody wire plays the
-note of the node that hits it. A chord wire plays a whole chord built on that node's pitch,
-close around the root. A bass wire plays that node's note two octaves down, or the nearest one
+**Chords and bass.** A rail plays a part: Melody, Chord or Bass. A melody rail plays the
+note of the node that enters it. A chord rail plays a whole chord built on that node's pitch,
+close around the root. A bass rail plays that node's note two octaves down, or the nearest one
 that fits the chord. Both wait for the next strike, then hold; with no hit, that strike is left
 out. There is always one where playback starts. Set CHORDS to **Steps** to take the chords from
-a progression you draw instead of from the nodes. Lasts is how long each chord stays, Strikes
-how often it can be played, Hold how long it rings, and Follow moves some of the melody to it.
+a progression instead, and drag each one up or down. Lasts is how long each chord stays, Hits
+how often it can be played, Hold how long it rings, and Fit moves some of the melody to it.
 
 **Free.** The nodes follow the song, so a loop plays the same notes each time round. With
 **Free** on they carry on regardless, and every pass is different. A render won't repeat
 either: drag what you like out of the history.
 
-**Pitch.** Each bar is a node's note, kept in the scale. The square under it mutes the node.
-A key played into the track moves everything to that root until playback stops.
+**Pitch.** A line for each node, kept in the scale. Drag along it to set the pitch, up or
+down from the root in the middle. The number mutes the node. A key played into the track
+moves everything to that root until playback stops.
 
-**Notes.** Quantize and Strength pull notes to the grid. Length is a note value, and Motion
-makes faster nodes play shorter notes. Vel Min and Max set how quiet and loud wires play.
-
-**Random.** The red strip, or `R`. Every roll has a number and lands between Fewest and Most
-melody notes a bar, right away or on the next beat or bar. Every pitch and wire is drawn by
-itself, with no templates. The gear sets what it draws from, and lists every
+**Random.** The red strip, or `R`. Every roll has a number. Every pitch and rail is drawn by
+itself, with no templates. The gear sets how many melody notes a bar it makes, whether it
+lands right away or on the next beat or bar, and what it draws from. It also lists every
 control: lit ones Random changes, and a click makes it leave one alone. Each
 section has a dice for itself and a lock that keeps Random away. The scale and the root have
 locks of their own, on to begin with: open them and Random, or the dice in PITCH, changes the
@@ -75,7 +84,7 @@ on the first run.
 ```
 cmake -B build -G "Visual Studio 17 2022" -A x64
 cmake --build build --config Release --parallel
-ctest --test-dir build -C Release
+ctest --test-dir build -C Release -j 4
 ```
 
 To check the plugin the way a DAW would load it:

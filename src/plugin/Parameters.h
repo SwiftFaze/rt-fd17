@@ -32,6 +32,8 @@ juce::String variationText (float);
 juce::String percentText (float);
 juce::String semitoneText (int);
 juce::String stretchText (float);
+juce::String widthText (float); // of a rail, against the field
+juce::String railName (const Wire&, bool brief); // what it plays: "+7", "BASS", or in full "BASS +7"
 juce::String spinText (int);
 juce::String chordLengthText (int lasts);
 juce::String chordName (const Patch&, int degree, int root); // the note it's built on, like "D#"

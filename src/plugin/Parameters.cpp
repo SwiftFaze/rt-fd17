@@ -54,14 +54,25 @@ juce::String freqText (const AxisLfo& lfo)
     return beats == 1.0 ? juce::String ("1 beat") : juce::String (beats) + " beats";
 }
 
-juce::String phaseText (float v) { return juce::String (juce::roundToInt (phaseCycles (v) * 360.0)) + " deg"; }
-juce::String variationText (float v) { return juce::String (variationRatio (v) * 100.0, 1) + " %"; }
-juce::String percentText (float v) { return juce::String (juce::roundToInt (v * 100.0f)) + " %"; }
+juce::String phaseText (float v) { return juce::String (juce::roundToInt (phaseCycles (v) * 360.0)) + juce::String::charToString (0xb0); }
+juce::String variationText (float v) { return juce::String (variationRatio (v) * 100.0, 1) + "%"; }
+juce::String percentText (float v) { return juce::String (juce::roundToInt (v * 100.0f)) + "%"; }
 juce::String semitoneText (int v) { return (v > 0 ? "+" : "") + juce::String (v) + " st"; }
 juce::String stretchText (float v)
 {
     const auto times = std::exp2 (v);
     return "x" + juce::String (times, times < 1.0f ? 2 : 1);
+}
+
+juce::String widthText (float v) { return v <= 0.0f ? juce::String ("Line") : juce::String (juce::roundToInt (v * 50.0f)) + "%"; }
+
+juce::String railName (const Wire& w, bool brief)
+{
+    const auto adds = (w.pitch > 0 ? "+" : "") + juce::String (w.pitch);
+    if (w.part == Part::Melody)
+        return adds;
+    const juce::String part (w.part == Part::Chord ? "CHORD" : "BASS");
+    return brief || w.pitch == 0 ? part : part + " " + adds;
 }
 
 juce::String spinText (int spin)
@@ -178,6 +189,7 @@ std::unique_ptr<juce::XmlElement> toXml (const Patch& patch)
         e->setAttribute ("stretch", w.stretch);
         e->setAttribute ("direction", directionIds[(int) w.direction]);
         e->setAttribute ("part", partIds[(int) w.part]);
+        e->setAttribute ("width", w.width);
     }
     return xml;
 }
@@ -234,6 +246,9 @@ Patch patchFromXml (const juce::XmlElement& xml)
         w.stretch = number (*e, "stretch", -2.0f, 2.0f, 0.0f);
         w.direction = (Direction) juce::jmax (0, directionIds.indexOf (e->getStringAttribute ("direction")));
         w.part = (Part) juce::jmax (0, partIds.indexOf (e->getStringAttribute ("part")));
+        w.width = number (*e, "width", 0.0f, widestRail, 0.0f); // before rails, there was none
+        if (w.isRail())
+            placeRail (w, w.isUpright(), w.middle());
         if (w.length() >= shortestWire * 0.99f)
             patch.wires[(size_t) patch.wireCount++] = w;
     }
@@ -285,7 +300,7 @@ std::unique_ptr<juce::XmlElement> toXml (const RollSettings& s)
     xml->setAttribute ("source", s.source);
     xml->setAttribute ("bunches", oftenIds[(int) s.bunches]);
     xml->setAttribute ("bend", s.bend);
-    xml->setAttribute ("wireLength", s.wireLength);
+    xml->setAttribute ("railWidth", s.railWidth);
     xml->setAttribute ("spin", oftenIds[(int) s.spin]);
     xml->setAttribute ("chords", oftenIds[(int) s.chords]);
     xml->setAttribute ("bass", oftenIds[(int) s.bass]);
@@ -324,7 +339,7 @@ RollSettings rollSettingsFromXml (const juce::XmlElement* xml)
     s.source = xml->getIntAttribute ("source", s.source);
     often ("bunches", s.bunches);
     s.bend = xml->getIntAttribute ("bend", s.bend);
-    s.wireLength = xml->getIntAttribute ("wireLength", s.wireLength);
+    s.railWidth = xml->getIntAttribute ("railWidth", s.railWidth);
     often ("spin", s.spin);
     often ("chords", s.chords);
     often ("bass", s.bass);

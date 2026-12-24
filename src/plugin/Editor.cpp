@@ -5,44 +5,20 @@ namespace fd17
 
 namespace
 {
-constexpr int obiWidth = 92, chevronHeight = 72, pad = 16, gap = 8;
-constexpr int buttonSize = 28, smallButton = 20;
-constexpr int headHeight = 56;
-constexpr int contentLeft = obiWidth + pad, contentWidth = Panel::width - contentLeft - pad;
-constexpr int columnWidth = 400, columnLeft = contentLeft + contentWidth - columnWidth;
-constexpr int fieldHeight = 490;
-constexpr int shelfTop = headHeight + fieldHeight + gap, shelfHeight = 118;
-constexpr int chordsTop = shelfTop + shelfHeight + gap, chordsHeight = 100;
-constexpr int historyHeight = 120, historyTop = Panel::height - historyHeight;
+constexpr int obiWidth = 92, chevronHeight = 72;
+constexpr int buttonSize = 28, smallButton = 20, headHeight = 56;
+constexpr int contentLeft = 108, contentRight = Panel::width - 16, insideLeft = contentLeft + shelfLabelWidth;
+constexpr int numberLeft = 226;
+const juce::Rectangle<int> fieldArea { contentLeft, headHeight, 932, 518 }, pitchArea { 1048, headHeight, contentRight - 1048, 518 };
+const juce::Rectangle<int> motionArea { contentLeft, 582, contentRight - contentLeft, 90 }, chordsArea { contentLeft, 680, contentRight - contentLeft, 100 };
+const juce::Rectangle<int> historyArea { insideLeft, 798, 1020, 100 }, dragArea { contentRight - 100, 798, 100, 100 };
+constexpr int historyTop = 788;
 
-struct Shelves
-{
-    juce::Rectangle<int> pitch { columnLeft, headHeight, columnWidth, 230 };
-    juce::Rectangle<int> wires { columnLeft, headHeight + 238, columnWidth, 122 };
-    juce::Rectangle<int> notes { columnLeft, headHeight + 368, columnWidth, 122 };
-    juce::Rectangle<int> motion { contentLeft, shelfTop, contentWidth, shelfHeight };
-    juce::Rectangle<int> chords { contentLeft, chordsTop, contentWidth, chordsHeight };
-};
-
-// Right of the shelf's name, with a margin all round.
-juce::Rectangle<int> inside (juce::Rectangle<int> shelf) { return shelf.withTrimmedLeft (railLabelWidth).withTrimmedRight (8).reduced (0, 10); }
-
-// Faint print grain, so the flat areas don't look like a screen.
-juce::Image makeGrain()
-{
-    juce::Image image (juce::Image::ARGB, 128, 128, true);
-    juce::Random random (11);
-    for (int y = 0; y < 128; ++y)
-        for (int x = 0; x < 128; ++x)
-            image.setPixelAt (x, y, (random.nextBool() ? juce::Colours::white : juce::Colours::black).withAlpha (random.nextFloat() * 0.035f));
-    return image;
-}
-
-// "FD 0427   8 nodes, 3 wires, Dorian"
+// "FD 0427   8 nodes, 3 rails, Dorian"
 juce::String describe (const Patch& p)
 {
     return catalogueNumber (p.number) + "   " + juce::String (p.nodeCount) + (p.nodeCount == 1 ? " node, " : " nodes, ")
-         + juce::String (p.wireCount) + (p.wireCount == 1 ? " wire, " : " wires, ") + scales[(size_t) p.scale].name;
+         + juce::String (p.wireCount) + (p.wireCount == 1 ? " rail, " : " rails, ") + scales[(size_t) p.scale].name;
 }
 }
 
@@ -50,16 +26,18 @@ juce::String describe (const Patch& p)
 
 Obi::Obi() : Button ("Random")
 {
-    setTooltip ("A new sound (R)");
+    setTooltip ("A new pattern (R)");
     setWantsKeyboardFocus (false);
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    addAndMakeVisible (chevrons);
 }
+
+void Obi::resized() { chevrons.setBounds (getLocalBounds().removeFromBottom (chevronHeight)); }
 
 void Obi::mouseEnter (const juce::MouseEvent& e)
 {
     Button::mouseEnter (e);
-    if (onEnter)
-        onEnter();
+    chevrons.crawl();
 }
 
 void Obi::setRoll (double elapsedMs)
@@ -84,7 +62,7 @@ void Obi::paintButton (juce::Graphics& g, bool over, bool down)
     g.setFont (display);
     g.setColour (ink);
     const juce::String word ("RANDOM");
-    auto x = 24.0f;
+    auto x = (float) chevronHeight + 20.0f;
     for (int k = 0; k < word.length(); ++k)
     {
         const juce::String letter = juce::String::charToString (word[k]);
@@ -122,23 +100,10 @@ void Obi::paintButton (juce::Graphics& g, bool over, bool down)
 
 constexpr float chevronTile = 22.0f;
 
-Chevrons::Chevrons() : Button ("Switch between dark and light")
-{
-    setTooltip ("Switch to the light theme");
-    setWantsKeyboardFocus (false);
-    setMouseCursor (juce::MouseCursor::PointingHandCursor);
-}
-
-void Chevrons::mouseEnter (const juce::MouseEvent& e)
-{
-    Button::mouseEnter (e);
-    startTimerHz (60);
-}
-
 // Speeds up while the mouse is over, then coasts to a stop.
 void Chevrons::timerCallback()
 {
-    const auto over = isMouseOver() || (crawlWhile && crawlWhile());
+    const auto over = getParentComponent()->isMouseOver();
     const auto wanted = over ? 0.9f : 0.0f;
     speed += (wanted - speed) * 0.12f;
     offset = std::fmod (offset + speed, chevronTile);
@@ -150,11 +115,10 @@ void Chevrons::timerCallback()
     }
 }
 
-void Chevrons::paintButton (juce::Graphics& g, bool, bool)
+void Chevrons::paint (juce::Graphics& g)
 {
     const auto& p = paletteOf (*this);
-    g.fillAll (p.red);
-    g.setColour (p.stripe);
+    g.setColour (p.on);
     constexpr auto tile = chevronTile;
     const auto h = (float) getHeight();
     for (float x = -h - tile + offset; x < (float) getWidth() + tile; x += tile)
@@ -167,31 +131,6 @@ void Chevrons::paintButton (juce::Graphics& g, bool, bool)
 
 //==============================================================================
 
-DensityDial::DensityDial (Processor& p, bool isMost) : Dial (isMost ? "Most" : "Fewest"), processor (p), most (isMost)
-{
-    setRange (1, highestDensity, 1);
-    setSkewFactorFromMidPoint (12);
-    setDoubleClickReturnValue (true, isMost ? Density {}.most : Density {}.least);
-    setTooltip (isMost ? "Most notes a bar Random makes" : "Fewest notes a bar Random makes");
-    valueText = [this] { return juce::String (juce::roundToInt (getValue())) + " /bar"; };
-    onValueChange = [this]
-    {
-        auto d = processor.density();
-        const auto v = juce::roundToInt (getValue());
-        if (most) // the other one gives way
-            d = { juce::jmin (d.least, v), v };
-        else
-            d = { v, juce::jmax (d.most, v) };
-        processor.setDensity (d);
-    };
-}
-
-void DensityDial::refresh()
-{
-    if (! isMouseButtonDown())
-        setValue (most ? processor.density().most : processor.density().least, juce::dontSendNotification);
-}
-
 void SwitchedOff::paint (juce::Graphics& g)
 {
     const auto& p = paletteOf (*this);
@@ -201,45 +140,29 @@ void SwitchedOff::paint (juce::Graphics& g)
     g.drawText ("BYPASSED", getLocalBounds(), juce::Justification::centred, false);
 }
 
-Panel::SectionButtons::SectionButtons (const juce::String& w) : what (w), dice (Icon::Dice, "Randomise " + w), lock (Icon::Unlocked, "Lock " + w) {}
-
 Panel::Panel (Processor& p)
-    : field (p), processor (p), texture (makeGrain()),
+    : field (p), processor (p),
       back (Icon::Back, "Previous sound (Left arrow)"), forward (Icon::Forward, "Next sound (Right arrow)"),
       star (Icon::Star, "Add to favourites (F)"), list (Icon::List, "Favourites"), reset (Icon::Reset, "Start over (Left arrow undoes)"), gear (Icon::Gear, "How Random works"),
-      transpose (p, id::transpose, "Transpose"), speed (p, id::speed, "Speed"),
-      run ("Run", "Keep going while Live is stopped"), free ("Free", "Never line up with the song"),
+      hideUi ("Hide UI", "Only the field (H)"), run ("Run", "Keep going while Live is stopped"), free ("Free", "Never line up with the song"),
       runAttachment (*p.parameters().getParameter (id::run), run), freeAttachment (*p.parameters().getParameter (id::free), free),
-      scale ("Scale", "Scale"), root ("C3", "Root note"), scaleLock (Icon::Locked, "Unlock scale"), rootLock (Icon::Locked, "Unlock root"),
-      pitches (p), wire (p, field),
-      quantize (p, id::quantize, "Quantize"), strength (p, id::strength, "Strength"), length (p, id::length, "Length"),
-      motion (p, id::motion, "Motion"), velocityMin (p, id::velocityMin, "Vel min"), velocityMax (p, id::velocityMax, "Vel max"),
-      x (p, "X", &Patch::x), y (p, "Y", &Patch::y),
-      spin (p, "Spin", -fastestSpin, fastestSpin, 1, 0, [] (const Patch& patch) { return patch.spin; },
-            [] (Patch& patch, double v) { patch.spin = juce::roundToInt (v); }, [] (const Patch& patch) { return spinText (patch.spin); }),
-      nodes (p, "Nodes", 1, maxNodes, 1, 8, [] (const Patch& patch) { return patch.nodeCount; },
-             [] (Patch& patch, double v) { patch.nodeCount = juce::roundToInt (v); }, [] (const Patch& patch) { return juce::String (patch.nodeCount); }),
-      bunch (p, "Bunch", 1, biggestBunch, 1, 1, [] (const Patch& patch) { return patch.bunch; },
-             [] (Patch& patch, double v) { patch.bunch = juce::roundToInt (v); }, [] (const Patch& patch) { return patch.bunch == 1 ? juce::String ("Off") : juce::String (patch.bunch); }),
-      solo (p, "Solo", 0, mostSolo, 1, 2, [] (const Patch& patch) { return patch.solo; },
-            [] (Patch& patch, double v) { patch.solo = juce::roundToInt (v); }, [] (const Patch& patch) { return juce::String (patch.solo); }),
-      loose (p, "Loose", 0.0, 1.0, 0.0, 0.3, [] (const Patch& patch) { return patch.loose; },
-             [] (Patch& patch, double v) { patch.loose = (float) v; }, [] (const Patch& patch) { return percentText (patch.loose); }),
-      chords (p), fewest (p, false), most (p, true), landing ({ "Now", "Beat", "Bar" }, "When a roll lands"),
-      history (p), dragOut (history), settingsPage (p)
+      pitches (p, field), nodeBox (p, field), railBox (p, field), motion (p, Section::Motion, "motion"), harmony (p, Section::Chords, "chords"),
+      x (p, "X", &Patch::x), y (p, "Y", &Patch::y), speed (p, id::speed, "Speed"),
+      spin (p, InPatch { -fastestSpin, fastestSpin, 1, 0, [] (const Patch& patch) { return patch.spin; },
+                         [] (Patch& patch, double v) { patch.spin = juce::roundToInt (v); }, [] (const Patch& patch) { return spinText (patch.spin); } }, "Spin"),
+      nodes (p, InPatch { 1, maxNodes, 1, 8, [] (const Patch& patch) { return patch.nodeCount; },
+                          [] (Patch& patch, double v) { patch.nodeCount = juce::roundToInt (v); }, [] (const Patch& patch) { return juce::String (patch.nodeCount); } }, "Nodes"),
+      bunch (p, InPatch { 1, biggestBunch, 1, 1, [] (const Patch& patch) { return patch.bunch; },
+                          [] (Patch& patch, double v) { patch.bunch = juce::roundToInt (v); }, [] (const Patch& patch) { return patch.bunch == 1 ? juce::String ("Off") : juce::String (patch.bunch); } }, "Bunch"),
+      solo (p, InPatch { 0, mostSolo, 1, 2, [] (const Patch& patch) { return patch.solo; },
+                         [] (Patch& patch, double v) { patch.solo = juce::roundToInt (v); }, [] (const Patch& patch) { return juce::String (patch.solo); } }, "Solo"),
+      loose (p, InPatch { 0.0, 1.0, 0.0, 0.3, [] (const Patch& patch) { return patch.loose; },
+                          [] (Patch& patch, double v) { patch.loose = (float) v; }, [] (const Patch& patch) { return percentText (patch.loose); } }, "Loose"),
+      chords (p), history (p), dragOut (history), settingsPage (p)
 {
     setLookAndFeel (&look);
     setWantsKeyboardFocus (true);
-    obi.setTooltip ("A new pattern (R)");
     obi.onClick = [this] { roll(); };
-    obi.onEnter = [this] { chevrons.crawl(); };
-    chevrons.crawlWhile = [this] { return obi.isMouseOver(); };
-    chevrons.onClick = [this]
-    {
-        const auto light = ! processor.library.lightTheme();
-        processor.library.setLightTheme (light);
-        setLight (light);
-    };
     rollFrames.tick = [this] { rollFrame(); };
     back.onClick = [this] { processor.goBack(); };
     forward.onClick = [this] { processor.goForward(); };
@@ -252,40 +175,30 @@ Panel::Panel (Processor& p)
     reset.onClick = [this] { processor.reset(); };
     gear.onClick = [this] { showSettings (! settingsPage.isVisible()); };
     settingsPage.onClose = [this] { showSettings (false); };
-    landing.setTooltip ("When a roll takes over");
-    landing.onPick = [this] (int i) { processor.setLanding ((Landing) i); };
-    for (int i = 0; i < numDice; ++i)
+    settingsPage.onLight = [this] (bool light)
     {
-        auto& buttons = sections[(size_t) i];
-        buttons.dice.onClick = [this, i] { processor.rollOwn ((Section) i); };
-        buttons.lock.onClick = [this, i] { processor.setLocked ((Section) i, ! processor.locks()[(Section) i]); };
-        addAndMakeVisible (buttons.dice);
-        addAndMakeVisible (buttons.lock);
-    }
-
+        processor.library.setLightTheme (light);
+        setLight (light);
+    };
+    hideUi.onClick = [this] { showOnlyField (true); };
+    field.onShowUi = [this] { showOnlyField (false); };
+    field.onPick = [this] { showBox(); };
+    pitches.scale.onClick = [this] { showScales(); };
+    pitches.root.onClick = [this] { showRoots(); };
     run.setClickingTogglesState (true);
     run.live = true;
     free.setClickingTogglesState (true);
-    scaleLock.onClick = [this] { processor.setLocked (Section::Scale, ! processor.locks()[Section::Scale]); };
-    rootLock.onClick = [this] { processor.setLocked (Section::Root, ! processor.locks()[Section::Root]); };
-    scale.onClick = [this] { showScales(); };
-    root.onClick = [this] { showRoots(); };
-    transpose.setTooltip ("Moves every note");
     speed.setTooltip ("Speed of both axes");
-    quantize.setTooltip ("Grid notes wait for");
-    strength.setTooltip ("How close to the grid");
-    length.setTooltip ("Note length");
-    motion.setTooltip ("Slow hits last longer");
-    velocityMin.setTooltip ("Velocity at a wire's thin end");
-    velocityMax.setTooltip ("Velocity at a wire's thick end");
     nodes.setTooltip ("How many nodes");
     bunch.setTooltip ("Nodes that travel together as a chord");
     solo.setTooltip ("First nodes left alone, for melody");
     loose.setTooltip ("How loosely a bunch strikes");
     spin.setTooltip ("Turns everything round the middle");
-    for (auto* c : std::initializer_list<juce::Component*> { &obi, &chevrons, &back, &forward, &star, &list, &reset, &gear, &fewest, &most, &landing, &history, &dragOut, &field, &transpose, &speed, &run, &free, &scale, &root, &scaleLock, &rootLock, &pitches, &wire, &quantize, &strength,
-                                                             &length, &motion, &velocityMin, &velocityMax, &x, &y, &spin, &nodes, &bunch, &solo, &loose, &chords })
+    for (auto* c : std::initializer_list<juce::Component*> { &field, &obi, &back, &forward, &star, &list, &reset, &gear, &hideUi, &free, &run, &pitches, &x, &y, &speed, &spin, &nodes, &bunch, &solo, &loose,
+                                                             &motion.dice, &motion.lock, &chords, &harmony.dice, &harmony.lock, &history, &dragOut })
         addAndMakeVisible (c);
+    addChildComponent (nodeBox);
+    addChildComponent (railBox);
     addChildComponent (switchedOff);
     addChildComponent (settingsPage);
     setSize (width, height);
@@ -306,8 +219,9 @@ void Panel::refresh()
     {
         if (patch.number != shown.patch.number)
         {
-            repaint (contentLeft, 0, 420, headHeight);
-            field.pick (-1); // the wire that was picked is gone
+            repaint (contentLeft, 0, 320, headHeight);
+            if (field.picked() >= 0)
+                field.letGo(); // it's gone
         }
         shown = now;
         shownIsFavourite = processor.library.isFavourite (shown);
@@ -318,56 +232,35 @@ void Panel::refresh()
     star.setTooltip (shownIsFavourite ? "Remove from favourites (F)" : "Add to favourites (F)");
     history.refresh();
     dragOut.refresh();
-    fewest.refresh();
-    most.refresh();
-    landing.setSelected ((int) processor.landing());
-    for (int i = 0; i < numDice; ++i)
-    {
-        auto& buttons = sections[(size_t) i];
-        buttons.dice.setEnabled (processor.canRollOwn ((Section) i));
-        showLock (buttons.lock, (Section) i, buttons.what);
-    }
-    showLock (scaleLock, Section::Scale, "scale");
-    showLock (rootLock, Section::Root, "root");
-    HostDial* const noteDials[] { &quantize, &strength, &length, &motion, &velocityMin, &velocityMax };
-    for (size_t i = 0; i < shown.notes.value.size(); ++i)
-        noteDials[i]->show (shown.notes.value[i]);
+    motion.refresh();
+    harmony.refresh();
     const auto transposed = processor.display().transposedTo.load();
     pitches.refresh (patch, transposed);
-    field.setLitNode (pitches.hoveredNode());
-    pitches.setLitNode (field.hoveredNode());
-    wire.refresh (patch);
+    showBox();
+    nodeBox.refresh (patch, shown.notes, transposed);
+    railBox.refresh (patch);
     x.refresh (patch);
     y.refresh (patch);
-    nodes.refresh (patch);
-    spin.refresh (patch);
-    for (auto* d : { &bunch, &solo, &loose })
+    for (auto* d : { &nodes, &spin, &bunch, &solo, &loose })
         d->refresh (patch);
     for (auto* d : { &solo, &loose })
-        d->setAlpha (patch.bunch > 1 ? 1.0f : 0.4f);
+        d->setUsable (patch.bunch > 1);
     settingsPage.refresh();
-    chords.refresh (patch, transposed >= 0 ? transposed : patch.root, processor.display().active);
-    scale.setButtonText (scales[(size_t) patch.scale].name);
-    // A note held from a clip shows beside the root it stands in for.
-    root.setButtonText (transposed >= 0 && transposed != patch.root ? noteName (patch.root) + " > " + noteName (transposed) : noteName (patch.root));
+    chords.refresh (patch, transposed >= 0 ? transposed : patch.root);
 }
 
-void Panel::showLock (IconButton& button, Section section, const juce::String& what)
+void Panel::showBox()
 {
-    const auto locked = processor.locks()[section];
-    button.setToggleState (locked, juce::dontSendNotification);
-    button.setIcon (locked ? Icon::Locked : Icon::Unlocked);
-    button.setTooltip ((locked ? "Unlock " : "Lock ") + what);
+    nodeBox.setVisible (! field.isAlone() && field.target() >= 0);
+    railBox.setVisible (! field.isAlone() && field.picked() >= 0);
 }
 
 void Panel::paint (juce::Graphics& g)
 {
     const auto& p = look.palette();
     g.fillAll (p.ground);
-    g.setTiledImageFill (texture, 0, 0, 1.0f);
-    g.fillRect (getLocalBounds());
     g.setColour (p.text);
-    g.setFont (font (Face::Display, 18.0f));
+    g.setFont (font (Face::Display, 17.0f));
     g.drawText ("RT-FD17", contentLeft, 0, 120, headHeight, juce::Justification::centredLeft, false);
     g.setFont (font (Face::Display, 30.0f));
     {
@@ -375,7 +268,7 @@ void Panel::paint (juce::Graphics& g)
         const auto number = catalogueNumber (shown.patch.number);
         const auto display = font (Face::Display, 30.0f);
         const auto since = sinceRoll();
-        auto at = (float) contentLeft + 124.0f;
+        auto at = (float) numberLeft;
         const auto digits = number.length() - 4;
         for (int k = 0; k < number.length(); ++k)
         {
@@ -399,94 +292,68 @@ void Panel::paint (juce::Graphics& g)
             at += w;
         }
     }
-    const Shelves s;
-    drawRail (g, p, s.pitch, "PITCH");
-    drawRail (g, p, s.wires, "WIRES");
-    drawRail (g, p, s.notes, "NOTES");
-    drawRail (g, p, s.motion, "MOTION");
-    drawRail (g, p, s.chords, "CHORDS");
-    // The foot runs from the obi to the edge, like RT-TOIL's deck.
-    g.setColour (p.raised);
-    g.fillRect (obiWidth, historyTop, width - obiWidth, historyHeight);
-    drawRail (g, p, { contentLeft, historyTop, contentWidth, historyHeight }, "HISTORY");
-    g.setColour (p.lineStrong);
-    g.fillRect (obiWidth, historyTop, width - obiWidth, 1);
+    drawShelf (g, p, motionArea, "MOTION");
+    drawShelf (g, p, chordsArea, "CHORDS");
     g.setColour (p.dim);
     g.setFont (labelFont());
-    const auto m = inside (s.motion);
-    g.drawText ("X", m.getX() + 6, m.getY(), 20, smallButton, juce::Justification::centredLeft, false);
-    g.drawText ("Y", m.getX() + LfoPane::width + 16 + 6, m.getY(), 20, smallButton, juce::Justification::centredLeft, false);
+    const char* const columns[] { "FREQ", "PHASE", "VARY", "AMP", "SURGE", "SWELL" };
+    for (int i = 0; i < 6; ++i)
+        g.drawText (columns[i], insideLeft + LfoRow::cellsLeft + i * LfoRow::cellStep, motionArea.getY() + 8, LfoRow::cellWide, 18, juce::Justification::centred, false);
+    g.setColour (p.lineStrong);
+    g.fillRect (nodes.getX() - 5, motionArea.getY() + 12, 1, motionArea.getHeight() - 24); // the way they move, and who does
+
+    g.setColour (p.line);
+    g.fillRect (obiWidth, historyTop, width - obiWidth, 1);
+    const juce::Graphics::ScopedSaveState saved (g);
+    g.addTransform (juce::AffineTransform::rotation (-juce::MathConstants<float>::halfPi).translated ((float) contentLeft, (float) historyArea.getBottom()));
+    g.setColour (p.dim);
+    g.setFont (labelFont());
+    g.drawText ("HISTORY", 0, 0, historyArea.getHeight(), shelfLabelWidth, juce::Justification::centred, false);
 }
 
 void Panel::resized()
 {
-    const Shelves s;
-    obi.setBounds (0, 0, obiWidth, height - chevronHeight);
-    chevrons.setBounds (0, height - chevronHeight, obiWidth, chevronHeight);
+    obi.setBounds (0, 0, obiWidth, height);
+    constexpr int buttonsTop = (headHeight - buttonSize) / 2;
     auto button = contentLeft + 326;
     for (auto* b : { &back, &forward, &star, &list, &reset, &gear })
     {
-        b->setBounds (button, (headHeight - buttonSize) / 2, buttonSize, buttonSize);
+        b->setBounds (button, buttonsTop, buttonSize, buttonSize);
         button += buttonSize + 6;
     }
-    const auto corner = [this] (Section section, juce::Rectangle<int> shelf)
+    hideUi.setBounds (contentRight - 252, buttonsTop, 84, buttonSize);
+    free.setBounds (contentRight - 152, buttonsTop, 72, buttonSize);
+    run.setBounds (contentRight - 72, buttonsTop, 72, buttonSize);
+
+    field.setBounds (field.isAlone() ? getLocalBounds() : fieldArea);
+    pitches.setBounds (pitchArea);
+    const juce::Rectangle<int> box (fieldArea.getRight() - Field::boxWidth - Field::boxMargin, fieldArea.getY() + Field::boxMargin, Field::boxWidth, Field::boxHeight);
+    nodeBox.setBounds (box);
+    railBox.setBounds (box);
+
+    const auto stack = [] (SectionButtons& s, juce::Rectangle<int> shelf)
     {
-        auto top = inside (shelf).removeFromTop (smallButton);
-        sections[(size_t) section].lock.setBounds (top.removeFromRight (smallButton));
-        top.removeFromRight (2);
-        sections[(size_t) section].dice.setBounds (top.removeFromRight (smallButton));
+        s.dice.setBounds (shelf.getRight() - 28, shelf.getY() + 10, smallButton, smallButton);
+        s.lock.setBounds (s.dice.getBounds().translated (0, smallButton + 2));
     };
-    corner (Section::Motion, s.motion);
-    corner (Section::Wires, s.wires);
-    corner (Section::Pitch, s.pitch);
-    corner (Section::Notes, s.notes);
-    corner (Section::Chords, s.chords);
-    chords.setBounds (inside (s.chords).withTrimmedRight (2 * smallButton + 10));
-    // How Random rolls, after the buttons.
-    fewest.setBounds (button + 6, 2, 64, 52);
-    most.setBounds (button + 70, 2, 64, 52);
-    landing.setBounds (button + 140, (headHeight - buttonSize) / 2, 138, buttonSize);
-    field.setBounds (contentLeft, headHeight, columnLeft - gap - contentLeft, fieldHeight);
-    switchedOff.setBounds (contentLeft, headHeight, contentWidth, chordsTop + chordsHeight - headHeight);
-    settingsPage.setBounds (contentLeft, headHeight, contentWidth, historyTop - headHeight);
-
-    const auto right = contentLeft + contentWidth;
-    dragOut.setBounds (right - 100, historyTop + 10, 100, historyHeight - 20);
-    history.setBounds (contentLeft + railLabelWidth, historyTop + 10, contentWidth - railLabelWidth - 100 - gap, historyHeight - 20);
-    run.setBounds (right - 72, (headHeight - buttonSize) / 2, 72, buttonSize);
-    free.setBounds (right - 72 - 6 - 72, (headHeight - buttonSize) / 2, 72, buttonSize);
-    speed.setBounds (right - 150 - 8 - 64, 2, 64, 52);
-    transpose.setBounds (right - 150 - 8 - 64 - 76, 2, 76, 52);
-
-    auto pitch = inside (s.pitch);
-    auto top = pitch.removeFromTop (22);
-    const auto withLock = [&top] (juce::Component& c, int wide, juce::Component& lock)
+    stack (motion, motionArea);
+    stack (harmony, chordsArea);
+    x.setBounds (insideLeft, motionArea.getY() + 28, LfoRow::width, LfoRow::height);
+    y.setBounds (insideLeft, motionArea.getY() + 56, LfoRow::width, LfoRow::height);
+    auto dial = insideLeft + 746 - Dial::wide / 2;
+    for (auto* d : std::initializer_list<juce::Component*> { &speed, &spin, &nodes, &bunch, &solo, &loose })
     {
-        c.setBounds (top.removeFromLeft (wide));
-        top.removeFromLeft (2);
-        lock.setBounds (top.removeFromLeft (smallButton).withHeight (smallButton));
-        top.removeFromLeft (8);
-    };
-    withLock (scale, 162, scaleLock);
-    withLock (root, 80, rootLock);
-    pitch.removeFromTop (6);
-    pitches.setBounds (pitch);
+        dial += d == &nodes ? 10 : 0;
+        d->setBounds (dial, motionArea.getY() + 5, Dial::wide, Dial::high);
+        dial += Dial::wide;
+    }
+    chords.setBounds (insideLeft, chordsArea.getY() + 10, 1096, 80);
+    history.setBounds (historyArea);
+    dragOut.setBounds (dragArea);
 
-    wire.setBounds (inside (s.wires).withHeight (WirePane::height));
-
-    auto notes = inside (s.notes).withTrimmedTop (26).withHeight (70);
-    const auto each = notes.getWidth() / 6;
-    for (auto* d : { &quantize, &strength, &length, &motion, &velocityMin, &velocityMax })
-        d->setBounds (notes.removeFromLeft (each));
-
-    auto m = inside (s.motion).withTrimmedTop (24).withHeight (LfoPane::height);
-    x.setBounds (m.removeFromLeft (LfoPane::width));
-    m.removeFromLeft (16);
-    y.setBounds (m.removeFromLeft (LfoPane::width));
-    m.removeFromLeft (16);
-    const auto dial = m.getWidth() / 5;
-    for (auto* d : { &nodes, &bunch, &solo, &loose, &spin })
-        d->setBounds (m.removeFromLeft (dial));
+    const juce::Rectangle<int> content (contentLeft, headHeight, contentRight - contentLeft, chordsArea.getBottom() - headHeight);
+    switchedOff.setBounds (content);
+    settingsPage.setBounds (content);
 }
 
 bool Panel::keyPressed (const juce::KeyPress& key)
@@ -504,6 +371,10 @@ bool Panel::keyPressed (const juce::KeyPress& key)
         processor.goForward();
     else if (key.isKeyCode (juce::KeyPress::deleteKey) || key.isKeyCode (juce::KeyPress::backspaceKey))
         field.removePicked();
+    else if (letter == 'h')
+        showOnlyField (! field.isAlone());
+    else if (key.isKeyCode (juce::KeyPress::escapeKey))
+        field.isAlone() ? showOnlyField (false) : field.letGo();
     else
         return false;
     return true;
@@ -512,7 +383,6 @@ bool Panel::keyPressed (const juce::KeyPress& key)
 void Panel::setLight (bool light)
 {
     look.setPalette (light ? Palette::light() : Palette::dark());
-    chevrons.setTooltip (light ? "Switch to the dark theme" : "Switch to the light theme");
     sendLookAndFeelChange();
     repaint();
 }
@@ -528,6 +398,17 @@ void Panel::showSettings (bool show)
         settingsPage.setVisible (false);
         grabKeyboardFocus();
     }
+}
+
+void Panel::showOnlyField (bool only)
+{
+    if (settingsPage.isVisible())
+        showSettings (false);
+    field.setAlone (only);
+    only ? field.toFront (false) : field.toBack(); // it covers the rest, which then isn't drawn
+    resized();
+    showBox();
+    repaint();
 }
 
 void Panel::roll()
@@ -569,7 +450,7 @@ void Panel::rollFrame()
     const auto t = juce::jlimit (0.0, 1.0, (since - 80.0) / 480.0);
     obi.setRoll (done ? 1.0e9 : since);
     field.setGrow (done ? 1.0f : (float) (1.0 - std::pow (1.0 - t, 3.0)));
-    repaint (contentLeft + 120, 0, 200, headHeight);
+    repaint (numberLeft, 0, 204, headHeight);
     if (done)
     {
         rollFrames.stopTimer();
@@ -602,7 +483,7 @@ void Panel::showScales()
     const auto now = processor.shownPatch().scale;
     for (int s = 0; s < (int) scales.size(); ++s)
         menu.addItem (s + 1, scales[(size_t) s].name, true, s == now);
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (scale), [safe = juce::Component::SafePointer<Panel> (this)] (int picked)
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (pitches.scale), [safe = juce::Component::SafePointer<Panel> (this)] (int picked)
     {
         if (safe != nullptr && picked > 0)
             safe->processor.edit ([&] (Patch& p) { p.scale = picked - 1; });
@@ -623,7 +504,7 @@ void Panel::showRoots()
             notes.addItem (n, noteName (n), true, n == now);
         menu.addSubMenu (noteName (octave) + " - " + noteName (octave + 11), notes, true, nullptr, now >= octave && now < octave + 12);
     }
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (root), [safe = juce::Component::SafePointer<Panel> (this)] (int picked)
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (pitches.root), [safe = juce::Component::SafePointer<Panel> (this)] (int picked)
     {
         if (safe != nullptr && picked > 0)
             safe->processor.edit ([&] (Patch& p) { p.root = picked; });

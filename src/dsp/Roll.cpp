@@ -99,6 +99,11 @@ void keepWire (Wire& w, const Patch& base, int index, const RollSettings& settin
         w.loudY = was.loudY;
     }
     const auto keep = [&] (Item item, auto Wire::*what) { if (! settings[item]) w.*what = was.*what; };
+    keep (Item::RailWidth, &Wire::width);
+    if (w.isRail() && settings[Item::Place])
+        placeRail (w, w.isUpright(), w.middle()); // with room for the width it kept
+    else if (w.isRail() && settings[Item::RailWidth])
+        w.width = std::min (w.width, 2.0f - 2.0f * std::abs (w.middle())); // no wider than fits there
     keep (Item::Parts, &Wire::part);
     keep (Item::WirePitch, &Wire::pitch);
     keep (Item::Chance, &Wire::chance);
@@ -106,36 +111,39 @@ void keepWire (Wire& w, const Patch& base, int index, const RollSettings& settin
     keep (Item::WireDirection, &Wire::direction);
 }
 
-// A wire anywhere, at any angle, with either end loud.
-Wire anyWire (Rng& r, float middle, float shortest, float longest)
+// A rail anywhere, clear of those that lie the same way if there's room. It mostly lies like
+// the first: rails that all cross each other are hard to read and to move.
+Wire anyRail (const Patch& p, Rng& r, float width, float furthest)
 {
-    constexpr float edge = 0.96f;
     Wire w;
-    for (int tries = 0; tries < 12; ++tries)
+    w.width = width;
+    const auto upright = p.wireCount == 0 ? oneIn (r, 2) : p.wires[0].isUpright() != (r.uniform() < 0.22f);
+    for (int tries = 0; tries < 8; ++tries)
     {
-        const auto x = r.bipolar() * middle, y = r.bipolar() * middle, angle = r.uniform() * 6.2831853f, half = between (r, shortest, longest) * 0.5f;
-        const auto dx = std::sin (angle) * half, dy = std::cos (angle) * half;
-        w.softX = x - dx;
-        w.softY = y - dy;
-        w.loudX = x + dx;
-        w.loudY = y + dy;
-        if (std::max ({ std::abs (w.softX), std::abs (w.softY), std::abs (w.loudX), std::abs (w.loudY) }) <= edge)
-            return w;
-    }
-    for (auto* v : { &w.softX, &w.softY, &w.loudX, &w.loudY })
-        *v = std::clamp (*v, -edge, edge);
-    if (w.length() < 0.3f) // squashed into a corner
-    {
-        w.softY = -0.4f;
-        w.loudY = 0.4f;
+        placeRail (w, upright, r.bipolar() * furthest);
+        if (std::none_of (p.wires.begin(), p.wires.begin() + p.wireCount, [&w] (const Wire& o)
+            {
+                return o.isRail() && o.isUpright() == w.isUpright() && std::abs (o.middle() - w.middle()) < o.half() + w.half() + 0.08f;
+            }))
+            break;
     }
     return w;
 }
 
-Wire melodyWire (Rng& r, const RollSettings& settings)
+// Thin ones for short notes and wide ones for long, and now and then a plain line.
+float anyWidth (Rng& r, int setting)
 {
-    constexpr float shortest[] { 0.3f, 0.3f, 1.0f }, longest[] { 0.8f, 1.8f, 1.9f };
-    auto w = anyWire (r, 0.9f, shortest[settings.wireLength], longest[settings.wireLength]);
+    if (setting == 2)
+        return between (r, 0.3f, widestRail);
+    if (r.uniform() < (setting == 0 ? 0.4f : 0.2f))
+        return 0.0f;
+    const auto u = r.uniform();
+    return setting == 0 ? 0.04f + 0.14f * u : 0.04f + 0.6f * u * u;
+}
+
+Wire melodyRail (const Patch& p, Rng& r, const RollSettings& settings)
+{
+    auto w = anyRail (p, r, anyWidth (r, settings.railWidth), 0.85f);
     w.pitch = oneIn (r, 2) ? r.range (-5, 12) : 0;
     w.chance = oneIn (r, 4) ? between (r, 0.35f, 0.95f) : 1.0f;
     w.stretch = oneIn (r, 3) ? between (r, -2.0f, 2.0f) : 0.0f;
@@ -143,11 +151,11 @@ Wire melodyWire (Rng& r, const RollSettings& settings)
     return w;
 }
 
-// Long and near the middle, where the nodes keep passing: a chord or bass wire that's never
-// hit is a hole in the music.
-Wire backingWire (Rng& r, Part part)
+// Near the middle, where the nodes keep passing: a chord or bass rail that's never hit is a
+// hole in the music.
+Wire backingRail (const Patch& p, Rng& r, Part part)
 {
-    auto w = anyWire (r, 0.4f, 1.2f, 1.8f);
+    auto w = anyRail (p, r, between (r, 0.1f, 0.4f), 0.4f);
     w.part = part;
     return w;
 }
@@ -161,11 +169,11 @@ void rollWires (Patch& p, const Patch& base, const RollSettings& settings, Rng& 
     const auto total = settings[Item::WireCount] ? rolled : base.wireCount;
     const auto hasRoom = [&] { return settings[Item::WireCount] || p.wireCount + 1 < total; }; // and one for the melody
     if (comesUp (r, settings.bass) && hasRoom())
-        p.wires[(size_t) p.wireCount++] = backingWire (r, Part::Bass);
+        p.wires[(size_t) p.wireCount++] = backingRail (p, r, Part::Bass);
     if (comesUp (r, settings.chords) && hasRoom())
-        p.wires[(size_t) p.wireCount++] = backingWire (r, Part::Chord);
+        p.wires[(size_t) p.wireCount++] = backingRail (p, r, Part::Chord);
     while (p.wireCount < total || (settings[Item::WireCount] && ! p.has (Part::Melody)))
-        p.wires[(size_t) p.wireCount++] = melodyWire (r, settings);
+        p.wires[(size_t) p.wireCount++] = melodyRail (p, r, settings);
     for (int i = 0; i < p.wireCount; ++i)
         keepWire (p.wires[(size_t) i], base, i, settings);
 }
@@ -309,7 +317,7 @@ void adjust (Patch& p, const Patch& base, const Locks& locks, const RollSettings
         const auto most = settings[Item::WireCount] ? std::max (p.wireCount, settings.wires.high) : p.wireCount;
         for (int n = std::min (most, p.wireCount - melody + (int) std::ceil ((float) std::max (1, melody) * wanted)); p.wireCount < n;)
         {
-            auto w = anyWire (r, 0.6f, 1.0f, 1.8f);
+            auto w = anyRail (p, r, anyWidth (r, settings.railWidth), 0.6f);
             w.pitch = oneIn (r, 2) ? r.range (-5, 12) : 0;
             keepWire (w, base, p.wireCount, settings);
             p.wires[(size_t) p.wireCount++] = w;
@@ -430,6 +438,7 @@ float notesPerBar (const Patch& p)
                 continue;
             const auto dx = wire.loudX - wire.softX, dy = wire.loudY - wire.softY;
             const auto offset = dy * wire.softX - dx * wire.softY;
+            const auto edge = wire.half() * std::sqrt (dx * dx + dy * dy); // a rail is hit where it's entered
             for (int i = 0; i <= countSteps; ++i)
                 side[(size_t) i] = dx * y[(size_t) i] - dy * x[(size_t) i] + offset;
 
@@ -442,13 +451,14 @@ float notesPerBar (const Patch& p)
                     low = std::min (low, side[(size_t) (block + i)]);
                     high = std::max (high, side[(size_t) (block + i)]);
                 }
-                if (low >= 0.0f || high < 0.0f)
+                if ((low >= -edge || high < -edge) && (low >= edge || high < edge))
                     continue;
                 for (int i = block; i < block + 8; ++i)
                 {
-                    const auto before = side[(size_t) i], after = side[(size_t) i + 1];
-                    const auto forward = before < 0.0f;
-                    if (forward == (after < 0.0f) || (wire.direction != Direction::Both && forward != (wire.direction == Direction::Forward)))
+                    const auto forward = side[(size_t) i + 1] > side[(size_t) i];
+                    const auto from = forward ? edge : -edge;
+                    const auto before = side[(size_t) i] + from, after = side[(size_t) i + 1] + from;
+                    if ((before < 0.0f) == (after < 0.0f) || (wire.direction != Direction::Both && forward != (wire.direction == Direction::Forward)))
                         continue;
                     const auto t = before / (before - after);
                     const auto px = x[(size_t) i] + t * (x[(size_t) i + 1] - x[(size_t) i]) - wire.softX;
@@ -475,7 +485,7 @@ RollSettings tidied (RollSettings s)
     tidy (s.octaves, -octavesEitherWay, octavesEitherWay, 1);
     tidy (s.voices, fewestVoices, mostVoices, 0);
     s.bend = std::clamp (s.bend, 0, 2);
-    s.wireLength = std::clamp (s.wireLength, 0, 2);
+    s.railWidth = std::clamp (s.railWidth, 0, 2);
     s.source = std::clamp (s.source, 0, 2);
     for (auto* o : { &s.spin, &s.bunches, &s.chords, &s.bass })
         *o = (Often) std::clamp ((int) *o, 0, 2);
@@ -558,7 +568,7 @@ Patch rollSection (int number, const Patch& base, Section section, const Locks& 
         Rng r (hashOf ((uint64_t) number, 5, 0x9179));
         for (const auto& [part, often] : { std::pair { Part::Bass, settings.bass }, std::pair { Part::Chord, settings.chords } })
             if (often != Often::Never && from.wireCount < maxWires)
-                from.wires[(size_t) from.wireCount++] = backingWire (r, part);
+                from.wires[(size_t) from.wireCount++] = backingRail (from, r, part);
     }
     return makeRoll (number, from, others, density, settings);
 }

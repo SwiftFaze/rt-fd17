@@ -33,14 +33,17 @@ struct Registrar { Registrar (const char* n, std::function<void()> f) { registry
 #define TEST(id, description) static void id(); static Registrar reg_##id (description, id); static void id()
 #define CHECK(cond) do { if (! (cond)) { if (++failures < 60) std::printf ("    FAILED line %d: %s\n", __LINE__, #cond); } } while (false)
 
-inline int runTests()
+// All of them, or every so many from the given one, to share them between programs.
+inline int runTests (size_t first = 0, size_t every = 1, size_t end = registry().size())
 {
-    for (const auto& test : registry())
+    int count = 0;
+    for (auto i = first; i < end; i += every, ++count)
     {
+        const auto& test = registry()[i];
         const auto before = failures;
         test.body();
         std::printf ("%s  %s\n", failures == before ? "ok  " : "FAIL", test.name.c_str());
     }
-    std::printf ("%d tests, %d failed checks\n", (int) registry().size(), failures);
+    std::printf ("%d tests, %d failed checks\n", count, failures);
     return failures;
 }

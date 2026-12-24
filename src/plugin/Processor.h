@@ -68,11 +68,12 @@ public:
         std::array<std::atomic<float>, maxNodes> x {}, y {};
         std::atomic<bool> active { false };
         std::atomic<int> transposedTo { -1 };
-        std::atomic<int> chord { 0 };                     // which of the progression
-        std::atomic<int> degree { -1 }, chordNode { 0 }; // the chord playing, or -1, and the node that chose it
+        std::atomic<int> degree { -1 };   // the chord playing, or -1
+        std::atomic<double> beat { 0.0 }; // the place in the song
     };
     const Shown& display() const { return shown; }
     int takeHits (Hit* into, int most); // the plucks since last time. One reader: the field
+    double tempo() const { return bpmShown.load(); }
     bool isSwitchedOff() const { return hostBypassed.load() || released.load(); }
 
     juce::AudioProcessorValueTreeState& parameters() { return state; }

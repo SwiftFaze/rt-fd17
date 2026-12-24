@@ -41,6 +41,10 @@ public:
     bool canRoll() const; // false when everything Random rolls is locked
     Density density() const;
     void setDensity (Density);
+    // Saved with the project, so its automated rolls stay the same. New copies of the plugin
+    // start with the last ones set.
+    RollSettings rollSettings() const;
+    void setRollSettings (const RollSettings&);
     Landing landing() const { return (Landing) landingWhen.load(); }
     void setLanding (Landing);
     bool isLanding() const { return waitingToLand.load() && ! isSwitchedOff(); } // a roll waits for its beat or bar
@@ -64,6 +68,7 @@ public:
         std::array<std::atomic<float>, maxNodes> x {}, y {};
         std::atomic<bool> active { false };
         std::atomic<int> transposedTo { -1 };
+        std::atomic<int> chord { 0 }; // which of the progression
     };
     const Shown& display() const { return shown; }
     int takeHits (Hit* into, int most); // the plucks since last time. One reader: the field
@@ -142,6 +147,8 @@ private:
     static constexpr int keyLocks = 1 << (int) Section::Scale | 1 << (int) Section::Root;
     std::atomic<int> lockBits { keyLocks }; // by Section. The key stays put unless it's let go
     std::atomic<int> fewestNotes { Density {}.least }, mostNotes { Density {}.most };
+    mutable juce::SpinLock rollingLock;
+    RollSettings rolling, rollingOnAudio;
     std::atomic<int> landingWhen { 0 };
     std::atomic<bool> waitingToLand { false };
 

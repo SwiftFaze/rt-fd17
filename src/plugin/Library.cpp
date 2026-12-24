@@ -72,4 +72,14 @@ void Library::setLightTheme (bool light)
     save (settingsFile, *file);
 }
 
+RollSettings Library::rollSettings() const { return rollSettingsFromXml (load (settingsFile)->getChildByName ("Random")); }
+
+void Library::setRollSettings (const RollSettings& settings)
+{
+    const auto file = load (settingsFile);
+    file->deleteAllChildElementsWithTagName ("Random");
+    file->addChildElement (toXml (settings).release());
+    save (settingsFile, *file);
+}
+
 } // namespace fd17

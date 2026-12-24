@@ -121,7 +121,22 @@ Patch randomPatch (Rng& rng)
         n = { rng.range (-24, 24), rng.range (0, 9) == 0 };
     p.wireCount = rng.range (0, maxWires);
     for (auto& w : p.wires)
-        w = { rng.bipolar(), rng.bipolar(), rng.bipolar(), rng.bipolar(), rng.range (-24, 24), rng.uniform(), rng.bipolar() * 2.0f, (Direction) rng.range (0, 2) };
+        w = { rng.bipolar(), rng.bipolar(), rng.bipolar(), rng.bipolar(), rng.range (-24, 24), rng.uniform(), rng.bipolar() * 2.0f, (Direction) rng.range (0, 2), rng.range (0, 1) ? (Part) rng.range (0, 2) : Part::Melody };
+    if (rng.range (0, 1))
+        p.spin = rng.range (-fastestSpin, fastestSpin);
+    auto& h = p.harmony;
+    h.count = rng.range (1, maxChords);
+    for (auto& d : h.degrees)
+        d = rng.range (0, 11);
+    h.lasts = rng.range (0, 3);
+    h.voices = rng.range (fewestVoices, mostVoices);
+    h.open = rng.range (0, 1) == 1;
+    h.chordStrikes = rng.range (0, 2);
+    h.bassStrikes = rng.range (0, 2);
+    h.chordHold = 0.05f + 0.95f * rng.uniform();
+    h.bassHold = 0.05f + 0.95f * rng.uniform();
+    h.lift = rng.range (0, highestLift);
+    h.follow = rng.uniform();
     return p;
 }
 
@@ -434,6 +449,12 @@ TEST (blockSizes, "the same notes to the sample at any block size")
         Player p;
         p.patch.wires[0].chance = 0.7f;
         p.patch.x.variation = 0.6f;
+        p.patch.spin = 3;
+        p.patch.harmony.follow = 0.5f;
+        addWire (p.patch, 0.1f, 0.0f);
+        addWire (p.patch, -0.1f, 0.0f);
+        p.patch.wires[2].part = Part::Chord;
+        p.patch.wires[3].part = Part::Bass;
         p.bpm = 137.0;
         p.play (24.0, size);
         p.stop();
@@ -606,6 +627,162 @@ TEST (anything, "1,000 random patches, stopped, looped and changed at random, le
     CHECK (notes > 7000);
 }
 
+//== Chords
+
+// The pendulum over a chord wire: C minor, then F minor, a bar each.
+Player chords()
+{
+    auto p = pendulum();
+    p.patch.scale = 2;
+    p.patch.harmony.count = 2;
+    p.patch.harmony.degrees = { 0, 3 };
+    p.patch.harmony.chordHold = p.patch.harmony.bassHold = 1.0f;
+    p.patch.wires[0].part = Part::Chord;
+    return p;
+}
+
+std::vector<int> pitchesAt (const std::vector<Heard>& ons, long long sample)
+{
+    std::vector<int> v;
+    for (const auto& h : ons)
+        if (std::abs (h.sample - sample) <= 1)
+            v.push_back (h.pitch);
+    std::sort (v.begin(), v.end());
+    return v;
+}
+
+TEST (voicings, "chords are thirds in the scale, kept around the root, with no note twice")
+{
+    Harmony h;
+    h.degrees = { 0, 3, 4 };
+    Voicing v;
+    CHECK (voiceChord (2, h, 0, v) == 3 && v[0] == -5 && v[1] == 0 && v[2] == 3); // G, C, Eb
+    for (int scale = 0; scale < (int) scales.size(); ++scale)
+        for (int degree = 0; degree < 12; ++degree)
+            for (int voices = fewestVoices; voices <= mostVoices; ++voices)
+                for (const auto open : { false, true })
+                {
+                    h.degrees[0] = degree;
+                    h.voices = voices;
+                    h.open = open;
+                    const auto n = voiceChord (scale, h, 0, v);
+                    std::sort (v.begin(), v.begin() + n);
+                    CHECK (n == voices && std::adjacent_find (v.begin(), v.begin() + n) == v.begin() + n && v[0] >= -7 && v[(size_t) n - 1] <= 40);
+                    for (int i = 0; i < n; ++i)
+                        CHECK (scale == 11 || snapToScale (scale, v[(size_t) i]) == v[(size_t) i]);
+                    CHECK (bassNote (scale, h, 0) >= -31 && bassNote (scale, h, 0) <= -20);
+                }
+    h.lasts = 1;
+    h.count = 3;
+    CHECK (chordIndexAt (h, 0.0) == 0 && chordIndexAt (h, 3.99) == 0 && chordIndexAt (h, 4.0) == 1 && chordIndexAt (h, 12.0) == 0 && chordIndexAt (h, -0.5) == 2);
+}
+
+TEST (chordsOnTheLine, "a chord wire plays the chord of the moment, on its line, held to the next")
+{
+    auto p = chords();
+    p.play (16.0);
+    const auto ons = p.ons();
+    CHECK (ons.size() == 12);
+    CHECK ((pitchesAt (ons, 0) == std::vector<int> { 55, 60, 63 }) && (pitchesAt (ons, 96000) == std::vector<int> { 53, 56, 60 }));
+    CHECK (pitchesAt (ons, 192000) == pitchesAt (ons, 0) && pitchesAt (ons, 288000).size() == 3);
+    for (const auto& h : ons)
+        CHECK (std::abs (h.length - 96000) <= 1);
+    p.stop();
+    CHECK (p.paired());
+
+    auto twice = chords(); // two strikes a chord, with the bass under it
+    twice.patch.x.freq = freqOfCycle (10); // back every two beats
+    twice.patch.harmony.chordStrikes = 1;
+    twice.patch.wires[(size_t) twice.patch.wireCount++] = twice.patch.wires[0];
+    twice.patch.wires[1].part = Part::Bass;
+    twice.play (8.0);
+    CHECK (pitchesAt (twice.ons(), 48000).size() == 3 && pitchesAt (twice.ons(), 96000).size() == 4 && pitchesAt (twice.ons(), 96000)[0] == 29);
+
+    auto missed = chords(); // out of every node's reach: the opening chord and no more
+    missed.patch.wires[0].softX = missed.patch.wires[0].loudX = 0.999f;
+    missed.patch.x.amp = 0.5f;
+    missed.play (16.0);
+    CHECK (missed.ons().size() == 3);
+}
+
+TEST (chordsRestart, "a jump or a new sound ends the old chord and plays the new one at once")
+{
+    auto p = chords();
+    p.play (5.0);
+    p.patch.harmony.degrees = { 4, 5 };
+    p.engine.newPatch();
+    p.block (512);
+    const auto at = p.heard.size();
+    CHECK (at > 6 && p.heard[at - 1].on && p.heard[at - 1].sample == 120000 && std::abs (p.heard[at - 1].length - 72000) <= 1);
+    int sounding = 0;
+    for (const auto& h : p.heard)
+        sounding += h.on ? 1 : -1;
+    CHECK (sounding == 3);
+    p.ppq = 1.0;
+    p.block (512);
+    sounding = 0;
+    for (const auto& h : p.heard)
+        sounding += h.on ? 1 : -1;
+    CHECK (sounding == 3);
+    p.stop();
+    CHECK (p.paired());
+}
+
+TEST (melodyFollows, "Follow moves the melody to the chord, Lift takes it up, and a held key is left alone")
+{
+    auto p = pendulum();
+    p.patch.scale = 2;
+    p.patch.nodes[0].step = 1; // D, next to C and Eb
+    p.patch.harmony.follow = 1.0f;
+    p.patch.harmony.lift = 1;
+    p.patch.harmony.count = 1;
+    p.play (8.0);
+    CHECK (p.ons().size() == 4);
+    for (const auto& h : p.ons())
+        CHECK (h.pitch == 75);
+
+    auto held = chords(); // C under a held C
+    held.patch.harmony.count = 1;
+    held.patch.wires[(size_t) held.patch.wireCount++] = pendulum().patch.wires[0];
+    held.play (8.0);
+    int above = 0;
+    for (const auto& h : held.ons())
+        above += h.pitch == 72 ? 1 : 0;
+    CHECK (above == 4 && held.ons().size() == 10);
+    held.stop();
+    CHECK (held.paired());
+}
+
+TEST (spins, "Spin turns the field the way it says, keeps nodes inside, and carries on when changed")
+{
+    auto p = startingPatch();
+    p.x.amp = p.y.amp = 1.0f;
+    for (int spin = -fastestSpin; spin <= fastestSpin; ++spin)
+    {
+        p.spin = spin;
+        Motion m;
+        m.restart (p, 1.0, 120.0);
+        auto plain = p;
+        plain.spin = 0;
+        Motion still;
+        still.restart (plain, 1.0, 120.0);
+        for (double beat = 0.0; beat < 70.0; beat += 0.13)
+        {
+            const auto a = m.at (p, 3, beat);
+            CHECK (std::abs (a.x) <= 1.0 + 1.0e-9 && std::abs (a.y) <= 1.0 + 1.0e-9);
+            if (spin == 0)
+                CHECK (a.x == still.at (plain, 3, beat).x);
+        }
+        const auto before = m.at (p, 5, 1234.5);
+        p.spin = -spin + 1 > fastestSpin ? 0 : -spin + 1;
+        m.update (p, 0.5, 120.0, 1234.5);
+        const auto after = m.at (p, 5, 1234.5);
+        CHECK (std::abs (before.x - after.x) < 1.0e-6 && std::abs (before.y - after.y) < 1.0e-6);
+    }
+    const auto right = Turn (0.25) ({ 0.0, 1.0 }); // a quarter turn clockwise takes the top to the right
+    CHECK (std::abs (right.x - 1.0) < 1.0e-9 && std::abs (right.y) < 1.0e-9);
+}
+
 //== Wires by hand
 
 TEST (grabs, "an end is picked before a body, and nothing further than the reach")
@@ -654,6 +831,8 @@ TEST (allocates, "playing never allocates")
 {
     Player p;
     p.patch.nodeCount = maxNodes;
+    p.patch.wires[0].part = Part::Chord;
+    p.patch.spin = 4;
     const NoteIn note { 3, 64 };
     allocations = 0;
     countAllocations = true;
@@ -677,6 +856,7 @@ TEST (speed, "the busiest patch takes under 1% of a core")
     p.patch.x.freq = p.patch.y.freq = 1.0f;
     p.patch.x.wave = p.patch.y.wave = Wave::Random;
     p.patch.x.fm = p.patch.y.fm = p.patch.x.am = p.patch.y.am = 1.0f;
+    p.patch.spin = 5;
     for (auto& w : p.patch.wires)
         w.chance = 1.0f;
     p.settings.speed = 4.0;

@@ -3,7 +3,7 @@
 // A sound: how the nodes move, the wires they pluck and the pitches they carry. What a
 // catalogue number stands for. The NOTES controls aren't part of it.
 
-#include "Scale.h"
+#include "Harmony.h"
 
 #include <algorithm>
 #include <array>
@@ -26,7 +26,7 @@ struct AxisLfo
     Wave wave = Wave::Sine;
     bool sync = true;
     float freq = 0.5f, phase = 0.5f, variation = 0.0f, amp = 0.9f;
-    float fm = 0.0f, am = 0.0f; // how far chance bends each node's speed and swing
+    float fm = 0.0f, am = 0.0f; // Surge and Swell: how far chance bends each node's speed and swing
     int seed = 0;               // which chance
 
     bool operator== (const AxisLfo& o) const
@@ -49,6 +49,10 @@ struct Node
     bool operator== (const Node& o) const { return step == o.step && muted == o.muted; }
 };
 
+// What a wire plays: the node's own note, or the chord or bass note of the moment.
+enum class Part { Melody, Chord, Bass };
+inline constexpr int numParts = 3;
+
 enum class Direction { Both, Forward, Backward }; // Forward: hit from the right of soft-to-loud
 
 struct Wire
@@ -58,31 +62,40 @@ struct Wire
     float chance = 1.0f;
     float stretch = 0.0f;  // length as a power of two, -2 to 2
     Direction direction = Direction::Both;
+    Part part = Part::Melody;
 
     float length() const { return std::hypot (loudX - softX, loudY - softY); }
     bool operator== (const Wire& o) const
     {
         return softX == o.softX && softY == o.softY && loudX == o.loudX && loudY == o.loudY && pitch == o.pitch
-            && chance == o.chance && stretch == o.stretch && direction == o.direction;
+            && chance == o.chance && stretch == o.stretch && direction == o.direction && part == o.part;
     }
 };
+
+// Turning the whole field round its middle. How many beats a turn takes is one of cycleBeats.
+inline constexpr int fastestSpin = 11;
+inline double turnsPerBeat (int spin) { return spin == 0 ? 0.0 : (spin > 0 ? 1.0 : -1.0) / cycleBeats[(size_t) std::abs (spin) - 1]; }
 
 struct Patch
 {
     int number = -1; // -1: never rolled
     AxisLfo x, y;
+    int spin = 0; // -fastestSpin to fastestSpin, up is clockwise
     int nodeCount = 8;
     std::array<Node, maxNodes> nodes {};
     int wireCount = 0;
     std::array<Wire, maxWires> wires {};
     int scale = 0;
     int root = 60; // C3 in Live
+    Harmony harmony;
+
+    bool has (Part part) const { return std::any_of (wires.begin(), wires.begin() + wireCount, [part] (const Wire& w) { return w.part == part; }); }
 
     bool operator== (const Patch& o) const
     {
-        return number == o.number && x == o.x && y == o.y && nodeCount == o.nodeCount && nodes == o.nodes
+        return number == o.number && x == o.x && y == o.y && spin == o.spin && nodeCount == o.nodeCount && nodes == o.nodes
             && wireCount == o.wireCount && std::equal (wires.begin(), wires.begin() + wireCount, o.wires.begin())
-            && scale == o.scale && root == o.root;
+            && scale == o.scale && root == o.root && harmony == o.harmony;
     }
     bool operator!= (const Patch& o) const { return ! (*this == o); }
 };

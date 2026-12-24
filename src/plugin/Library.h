@@ -7,7 +7,7 @@
 namespace fd17
 {
 
-// What outlives a project: favourites and the theme. Every copy of the plugin shares it, so
+// What outlives a project: favourites, the theme and how Random was last set. Every copy of the plugin shares it, so
 // it's read from disk each time.
 class Library
 {
@@ -21,6 +21,8 @@ public:
 
     bool lightTheme() const;
     void setLightTheme (bool);
+    RollSettings rollSettings() const; // for a new copy of the plugin
+    void setRollSettings (const RollSettings&);
 
 private:
     std::unique_ptr<juce::XmlElement> load (const juce::String& name) const;

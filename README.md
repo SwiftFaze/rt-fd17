@@ -13,8 +13,9 @@ that track, pick RT-FD17 in the box under it, and set Monitor to In. Press play,
 to hear it with Live stopped.
 
 **The field.** One to twelve nodes drift on two LFOs, one sideways and one up and down.
-Each is a sine, a triangle or a random path. FM bends each node's speed by chance, and AM
-its swing. Speed slows everything, down to a sixteenth.
+Each is a sine, a triangle or a random path. Surge makes each node speed up and slow down by
+chance, and Swell makes it swing wider and narrower. Spin turns the whole field round its
+middle, either way. Speed slows everything, down to a sixteenth.
 When a node crosses a wire, its note plays. Where it hits sets how loud: the thin end of a
 wire is quiet, the thick end loud.
 
@@ -22,6 +23,14 @@ wire is quiet, the thick end loud.
 Delete to remove it. The picked wire's Pitch is added to every note played on it, Chance
 sets how often it answers, Length stretches its notes, and it can be hit from both sides or
 just one.
+
+**Chords.** Each wire plays a part: Melody, Chord or Bass. A melody wire plays the node's own
+note. A chord or bass wire, once hit, plays on the next strike of the progression and holds:
+the chord of the moment, close around the root, or the note it is built on two octaves down. If
+nothing hits it, that strike is left out. There is always a chord where playback starts.
+CHORDS has the progression, up to eight chords in the scale: drag a column to change one.
+Lasts is how long each stays, Strikes how often it can be played, and Hold how long it rings.
+Lift takes the melody up in octaves, and Follow moves some of its notes to the chord.
 
 **Free.** The nodes follow the song, so a loop plays the same notes each time round. With
 **Free** on they carry on regardless, and every pass is different. A render won't repeat
@@ -34,9 +43,12 @@ A key played into the track moves everything to that root until playback stops.
 makes faster nodes play shorter notes. Vel Min and Max set how quiet and loud wires play.
 
 **Random.** The red strip, or `R`. Every roll has a number and lands between Fewest and Most
-notes a bar, right away or on the next beat or bar. Each section has a dice for itself and a
-lock that keeps Random away. The scale and the root have locks of their own, on to begin
-with: open them and Random, or the dice in PITCH, changes the key too. Left and right arrows go back and forward, `F` keeps a favourite, and the circular
+melody notes a bar, right away or on the next beat or bar. Every pitch and wire is drawn by
+itself, with no templates. The gear sets what it draws from: how many nodes and wires, which
+waves, how far the pitches reach, and how often there are chords, a bass or spin. Each
+section has a dice for itself and a lock that keeps Random away. The scale and the root have
+locks of their own, on to begin with: open them and Random, or the dice in PITCH, changes the
+key too. Left and right arrows go back and forward, `F` keeps a favourite, and the circular
 arrow starts over.
 
 **Automation.** Automate **Random** to roll from the song. The same place in the song always

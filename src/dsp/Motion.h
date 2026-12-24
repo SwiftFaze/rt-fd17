@@ -81,6 +81,20 @@ struct Swing
     uint32_t path, speeds, swings;
 };
 
+// The field turned clockwise by part of a turn, shrunk just enough that nothing leaves it.
+struct Turn
+{
+    explicit Turn (double turns)
+    {
+        const auto angle = 6.283185307179586 * (turns - std::floor (turns));
+        const auto c = std::cos (angle), s = std::sin (angle), fit = 1.0 / (std::abs (c) + std::abs (s));
+        along = c * fit;
+        across = s * fit;
+    }
+    Point operator() (Point p) const { return { p.x * along + p.y * across, p.y * along - p.x * across }; }
+    double along, across;
+};
+
 // Cycles a beat for one node. Capped, so a node never outruns the ticks it's looked at on.
 inline double nodeRate (const AxisLfo& lfo, int node, double speed, double bpm)
 {
@@ -96,6 +110,8 @@ public:
     {
         offset = {};
         rates = ratesOf (p, speed, bpm);
+        turned = 0.0;
+        turning = turnsPerBeat (p.spin) * speed;
     }
 
     // The song went from one place to another, and the nodes stay where they are.
@@ -104,6 +120,7 @@ public:
         for (size_t axis = 0; axis < 2; ++axis)
             for (size_t i = 0; i < maxNodes; ++i)
                 offset[axis][i] += (from - to) * rates[axis][i];
+        turned += (from - to) * turning;
     }
 
     // Call before asking for positions. If a speed changed since last time, every node
@@ -116,13 +133,17 @@ public:
                 if (now[axis][i] != rates[axis][i])
                     offset[axis][i] += beat * (rates[axis][i] - now[axis][i]);
         rates = now;
+        const auto turningNow = turnsPerBeat (p.spin) * speed;
+        turned += beat * (turning - turningNow);
+        turning = turningNow;
     }
 
     Point at (const Patch& p, int node, double beat) const
     {
         const auto i = (size_t) node;
-        return { Swing (p.x, 0, node).at (beat * rates[0][i] + node * phaseCycles (p.x.phase) + offset[0][i]),
-                 Swing (p.y, 1, node).at (beat * rates[1][i] + node * phaseCycles (p.y.phase) + 0.25 + offset[1][i]) };
+        const Point at { Swing (p.x, 0, node).at (beat * rates[0][i] + node * phaseCycles (p.x.phase) + offset[0][i]),
+                         Swing (p.y, 1, node).at (beat * rates[1][i] + node * phaseCycles (p.y.phase) + 0.25 + offset[1][i]) };
+        return turning == 0.0 && turned == 0.0 ? at : Turn (beat * turning + turned) (at);
     }
 
 private:
@@ -139,6 +160,7 @@ private:
     }
 
     PerNode offset {}, rates {};
+    double turned = 0.0, turning = 0.0; // the spin's offset and rate
 };
 
 } // namespace fd17

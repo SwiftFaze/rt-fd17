@@ -80,6 +80,26 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> area, juce::
             for (const auto y : { 0.2f, 0.5f, 0.8f })
                 g.fillRect (box (0.1f, y - 0.05f, 0.8f, 0.1f));
             break;
+        case Icon::Plus:
+            g.fillRect (box (0.44f, 0.1f, 0.12f, 0.8f));
+            [[fallthrough]];
+        case Icon::Minus:
+            g.fillRect (box (0.1f, 0.44f, 0.8f, 0.12f));
+            break;
+        case Icon::Gear:
+        {
+            // A ring with eight square teeth.
+            const auto centre = at (0.5f, 0.5f);
+            g.drawEllipse (juce::Rectangle<float> (s * 0.5f, s * 0.5f).withCentre (centre), line);
+            for (int t = 0; t < 8; ++t)
+            {
+                juce::Path tooth;
+                tooth.addRectangle (-s * 0.07f, -s * 0.44f, s * 0.14f, s * 0.16f);
+                tooth.applyTransform (juce::AffineTransform::rotation ((float) t * juce::MathConstants<float>::twoPi / 8.0f).translated (centre));
+                g.fillPath (tooth);
+            }
+            break;
+        }
         case Icon::Cross:
         {
             juce::Path cross;

@@ -48,17 +48,17 @@ LfoPane::LfoPane (Processor& p, const juce::String& axis, AxisLfo Patch::*w)
                  [w] (Patch& x, double v) { (x.*w).variation = (float) v; }, [w] (const Patch& x) { return variationText ((x.*w).variation); }),
       amp (p, "Amp", 0.0, 1.0, 0.0, 0.9, [w] (const Patch& x) { return (x.*w).amp; },
            [w] (Patch& x, double v) { (x.*w).amp = (float) v; }, [w] (const Patch& x) { return percentText ((x.*w).amp); }),
-      fm (p, "FM", 0.0, 1.0, 0.0, 0.0, [w] (const Patch& x) { return (x.*w).fm; },
+      fm (p, "Surge", 0.0, 1.0, 0.0, 0.0, [w] (const Patch& x) { return (x.*w).fm; },
           [w] (Patch& x, double v) { (x.*w).fm = (float) v; }, [w] (const Patch& x) { return percentText ((x.*w).fm); }),
-      am (p, "AM", 0.0, 1.0, 0.0, 0.0, [w] (const Patch& x) { return (x.*w).am; },
+      am (p, "Swell", 0.0, 1.0, 0.0, 0.0, [w] (const Patch& x) { return (x.*w).am; },
           [w] (Patch& x, double v) { (x.*w).am = (float) v; }, [w] (const Patch& x) { return percentText ((x.*w).am); })
 {
     freq.setTooltip ("Speed across this axis");
     phase.setTooltip ("Spread between neighbours");
     variation.setTooltip ("How much faster each node is");
     amp.setTooltip ("How far the nodes swing");
-    fm.setTooltip ("Random speed, node by node");
-    am.setTooltip ("Random swing, node by node");
+    fm.setTooltip ("Each node speeds up and slows down");
+    am.setTooltip ("Each node swings wider and narrower");
     wave.setTooltip ("Shape of the swing");
     wave.onPick = [&p, w] (int i) { p.edit ([&] (Patch& x) { (x.*w).wave = (Wave) i; }); };
     sync.onClick = [&p, w] { p.edit ([&] (Patch& x) { (x.*w).sync = ! (x.*w).sync; }); };
@@ -259,6 +259,158 @@ void DirectionPicker::paint (juce::Graphics& g)
 
 //==============================================================================
 
+ChordSteps::ChordSteps (Processor& p) : processor (p)
+{
+    setTitle ("Chords");
+    setTooltip ("Drag to change a chord");
+}
+
+void ChordSteps::refresh (const Patch& p, int root, int playing)
+{
+    if (p.harmony == shown.harmony && p.scale == shown.scale && root == rootShown && playing == lit)
+        return;
+    shown = p;
+    rootShown = root;
+    lit = playing;
+    repaint();
+}
+
+void ChordSteps::paint (juce::Graphics& g)
+{
+    const auto& p = paletteOf (*this);
+    const auto& h = shown.harmony;
+    const auto highest = scales[(size_t) shown.scale].count - 1;
+    for (int i = 0; i < maxChords; ++i)
+    {
+        const auto left = i * getWidth() / maxChords, right = (i + 1) * getWidth() / maxChords - 4;
+        const auto cell = juce::Rectangle<int> (left, 0, right - left, getHeight() - nameHeight);
+        const auto used = i < h.count, playing = used && i == lit;
+        g.setColour (p.line);
+        g.fillRect (cell);
+        if (! used)
+            continue;
+        const auto level = juce::roundToInt (4.0f + (float) degreeOf (shown.scale, h, i) / (float) highest * (float) (cell.getHeight() - 4));
+        g.setColour (playing ? p.red : p.dim);
+        g.fillRect (cell.withTop (cell.getBottom() - level));
+        g.setColour (playing ? p.text : p.dim);
+        g.setFont (labelFont());
+        g.drawText (chordName (shown, i, rootShown), left, getHeight() - nameHeight, right - left, nameHeight, juce::Justification::centred, false);
+    }
+}
+
+void ChordSteps::setFrom (const juce::MouseEvent& e)
+{
+    const auto i = juce::jlimit (0, maxChords - 1, e.x * maxChords / juce::jmax (1, getWidth()));
+    const auto height = getHeight() - nameHeight;
+    processor.edit ([&] (Patch& p)
+    {
+        const auto highest = scales[(size_t) p.scale].count - 1;
+        if (i < p.harmony.count)
+            p.harmony.degrees[(size_t) i] = juce::jlimit (0, highest, juce::roundToInt ((float) (height - e.y) / (float) height * (float) highest));
+    });
+}
+
+//==============================================================================
+
+namespace
+{
+juce::String strikesText (int i) { return juce::String (strikesPerChord[(size_t) i]) + " x"; }
+}
+
+ChordPane::ChordPane (Processor& p)
+    : steps (p),
+      count (p, "Chords", 1, maxChords, 1, 4, [] (const Patch& x) { return x.harmony.count; },
+             [] (Patch& x, double v) { x.harmony.count = juce::roundToInt (v); }, [] (const Patch& x) { return juce::String (x.harmony.count); }),
+      lasts (p, "Lasts", 0, (double) chordBeats.size() - 1, 1, 1, [] (const Patch& x) { return x.harmony.lasts; },
+             [] (Patch& x, double v) { x.harmony.lasts = juce::roundToInt (v); }, [] (const Patch& x) { return chordLengthText (x.harmony.lasts); }),
+      voices (p, "Notes", fewestVoices, mostVoices, 1, 3, [] (const Patch& x) { return x.harmony.voices; },
+              [] (Patch& x, double v) { x.harmony.voices = juce::roundToInt (v); }, [] (const Patch& x) { return juce::String (x.harmony.voices); }),
+      chordStrikes (p, "Strikes", 0, (double) strikesPerChord.size() - 1, 1, 0, [] (const Patch& x) { return x.harmony.chordStrikes; },
+                    [] (Patch& x, double v) { x.harmony.chordStrikes = juce::roundToInt (v); }, [] (const Patch& x) { return strikesText (x.harmony.chordStrikes); }),
+      chordHold (p, "Hold", shortestHold, 1.0, 0.0, 0.95, [] (const Patch& x) { return x.harmony.chordHold; },
+                 [] (Patch& x, double v) { x.harmony.chordHold = (float) v; }, [] (const Patch& x) { return percentText (x.harmony.chordHold); }),
+      bassStrikes (p, "Strikes", 0, (double) strikesPerChord.size() - 1, 1, 0, [] (const Patch& x) { return x.harmony.bassStrikes; },
+                   [] (Patch& x, double v) { x.harmony.bassStrikes = juce::roundToInt (v); }, [] (const Patch& x) { return strikesText (x.harmony.bassStrikes); }),
+      bassHold (p, "Hold", shortestHold, 1.0, 0.0, 0.95, [] (const Patch& x) { return x.harmony.bassHold; },
+                [] (Patch& x, double v) { x.harmony.bassHold = (float) v; }, [] (const Patch& x) { return percentText (x.harmony.bassHold); }),
+      lift (p, "Lift", 0, highestLift, 1, 0, [] (const Patch& x) { return x.harmony.lift; },
+            [] (Patch& x, double v) { x.harmony.lift = juce::roundToInt (v); }, [] (const Patch& x) { return x.harmony.lift == 0 ? juce::String ("0") : "+" + juce::String (x.harmony.lift) + " oct"; }),
+      follow (p, "Follow", 0.0, 1.0, 0.0, 0.0, [] (const Patch& x) { return x.harmony.follow; },
+              [] (Patch& x, double v) { x.harmony.follow = (float) v; }, [] (const Patch& x) { return percentText (x.harmony.follow); }),
+      spread ({ "Close", "Open" }, "Spread")
+{
+    setInterceptsMouseClicks (false, true); // the section's dice and lock sit in its corner
+    count.setTooltip ("Chords before it comes round");
+    lasts.setTooltip ("How long each chord lasts");
+    voices.setTooltip ("Notes in a chord");
+    chordStrikes.setTooltip ("Most times each chord is played");
+    chordHold.setTooltip ("How long it's held");
+    bassStrikes.setTooltip ("Most times each bass is played");
+    bassHold.setTooltip ("How long it's held");
+    lift.setTooltip ("Moves the melody up in octaves");
+    follow.setTooltip ("Melody notes that join the chord");
+    spread.setTooltip ("Close together or spread out");
+    spread.onPick = [&p] (int i) { p.edit ([&] (Patch& x) { x.harmony.open = i == 1; }); };
+    for (auto* c : std::initializer_list<juce::Component*> { &steps, &count, &lasts, &voices, &spread, &chordStrikes, &chordHold, &bassStrikes, &bassHold, &lift, &follow })
+        addAndMakeVisible (c);
+}
+
+void ChordPane::refresh (const Patch& p, int root, int playing)
+{
+    steps.refresh (p, root, playing);
+    for (auto* d : { &count, &lasts, &voices, &chordStrikes, &chordHold, &bassStrikes, &bassHold, &lift, &follow })
+        d->refresh (p);
+    spread.setSelected (p.harmony.open ? 1 : 0);
+    const auto chord = p.has (Part::Chord), bass = p.has (Part::Bass);
+    for (auto* c : std::initializer_list<juce::Component*> { &voices, &spread, &chordStrikes, &chordHold })
+        c->setAlpha (chord ? 1.0f : 0.4f);
+    for (auto* c : { &bassStrikes, &bassHold })
+        c->setAlpha (bass ? 1.0f : 0.4f);
+    if (chord != hasChord || bass != hasBass)
+    {
+        hasChord = chord;
+        hasBass = bass;
+        repaint();
+    }
+}
+
+void ChordPane::paint (juce::Graphics& g)
+{
+    g.setColour (paletteOf (*this).dim);
+    g.setFont (labelFont());
+    const auto heading = [&] (const juce::Component& over, const juce::String& text, int wide)
+    {
+        g.drawText (text, over.getX() + 6, 0, wide, 20, juce::Justification::centredLeft, false);
+    };
+    heading (voices, hasChord ? "CHORD" : "CHORD: NO WIRE PLAYS IT", 240);
+    heading (bassStrikes, hasBass ? "BASS" : "BASS: NO WIRE", 120);
+    heading (lift, "MELODY", 80);
+}
+
+void ChordPane::resized()
+{
+    auto area = getLocalBounds();
+    steps.setBounds (area.removeFromLeft (324).withTrimmedLeft (6));
+    area.removeFromLeft (10);
+    area = area.withTrimmedTop (16).withHeight (66);
+    constexpr int dial = 65;
+    count.setBounds (area.removeFromLeft (dial));
+    lasts.setBounds (area.removeFromLeft (dial));
+    area.removeFromLeft (14);
+    voices.setBounds (area.removeFromLeft (dial));
+    spread.setBounds (area.removeFromLeft (112).withSizeKeepingCentre (104, 22));
+    chordStrikes.setBounds (area.removeFromLeft (dial));
+    chordHold.setBounds (area.removeFromLeft (dial));
+    area.removeFromLeft (14);
+    bassStrikes.setBounds (area.removeFromLeft (dial));
+    bassHold.setBounds (area.removeFromLeft (dial));
+    area.removeFromLeft (14);
+    lift.setBounds (area.removeFromLeft (dial));
+    follow.setBounds (area.removeFromLeft (dial));
+}
+
+//==============================================================================
+
 PatchDial WirePane::makeDial (const juce::String& label, double low, double high, double step, double usual,
                               std::function<double (const Wire&)> get, std::function<void (Wire&, double)> set, std::function<juce::String (const Wire&)> text)
 {
@@ -277,13 +429,22 @@ WirePane::WirePane (Processor& p, Field& f)
                         [] (Wire& w, double v) { w.chance = (float) v; }, [] (const Wire& w) { return percentText (w.chance); })),
       stretch (makeDial ("Length", -2, 2, 0, 0, [] (const Wire& w) { return (double) w.stretch; },
                          [] (Wire& w, double v) { w.stretch = (float) v; }, [] (const Wire& w) { return stretchText (w.stretch); })),
-      remove (Icon::Cross, "Remove this wire (Delete)")
+      part ({ "Melody", "Chord", "Bass" }, "Part"), remove (Icon::Cross, "Remove this wire (Delete)")
 {
     setInterceptsMouseClicks (false, true); // the section's dice and lock sit in its corner
     pitch.setTooltip ("Added to the node's pitch");
     chance.setTooltip ("How often a hit plays");
     stretch.setTooltip ("Against the length in NOTES");
     remove.onClick = [this] { field.removePicked(); };
+    part.setTooltip ("What this wire plays");
+    part.onPick = [this] (int i)
+    {
+        processor.edit ([&] (Patch& x)
+        {
+            if (field.picked() >= 0 && field.picked() < x.wireCount)
+                x.wires[(size_t) field.picked()].part = (Part) i;
+        });
+    };
     direction.onPick = [this] (Direction d)
     {
         processor.edit ([&] (Patch& x)
@@ -292,7 +453,7 @@ WirePane::WirePane (Processor& p, Field& f)
                 x.wires[(size_t) field.picked()].direction = d;
         });
     };
-    for (auto* c : std::initializer_list<juce::Component*> { &pitch, &chance, &stretch, &direction, &remove })
+    for (auto* c : std::initializer_list<juce::Component*> { &pitch, &chance, &stretch, &direction, &part, &remove })
         addAndMakeVisible (c);
 }
 
@@ -314,6 +475,9 @@ void WirePane::refresh (const Patch& p)
         d->refresh (p);
     }
     remove.setEnabled (any);
+    part.setEnabled (any);
+    part.setAlpha (any ? 1.0f : 0.4f);
+    part.setSelected (any ? (int) p.wires[(size_t) w].part : -1);
     direction.show (any ? &p.wires[(size_t) w] : nullptr);
 }
 
@@ -321,12 +485,13 @@ void WirePane::paint (juce::Graphics& g)
 {
     g.setColour (paletteOf (*this).dim);
     g.setFont (labelFont());
-    g.drawText (title, 6, 0, 120, 20, juce::Justification::centredLeft, false);
+    g.drawText (title, 6, 0, 72, 20, juce::Justification::centredLeft, false);
 }
 
 void WirePane::resized()
 {
-    remove.setBounds (128, 0, 20, 20);
+    remove.setBounds (78, 0, 20, 20);
+    part.setBounds (106, 0, 204, 20);
     auto dials = getLocalBounds().withTrimmedTop (26).withHeight (70);
     direction.setBounds (dials.removeFromRight (120).withSizeKeepingCentre (120, 28));
     dials.removeFromRight (12);

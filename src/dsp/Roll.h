@@ -9,10 +9,10 @@ namespace fd17
 
 inline constexpr int numRolls = 10000;
 
-// What can be locked. The first four have a dice as well. PITCH's rolls the scale and the
+// What can be locked. The first five have a dice as well. PITCH's rolls the scale and the
 // root too, unless they're locked.
-enum class Section { Motion, Wires, Pitch, Notes, Scale, Root };
-inline constexpr int numSections = 6, numDice = 4;
+enum class Section { Motion, Wires, Pitch, Notes, Chords, Scale, Root };
+inline constexpr int numSections = 7, numDice = 5;
 
 struct Locks // what Random leaves alone, by Section
 {
@@ -22,6 +22,33 @@ struct Locks // what Random leaves alone, by Section
 
 struct Density { int least = 4, most = 32; }; // notes a bar
 inline constexpr int highestDensity = 64;
+
+// How Random goes about it: the settings page.
+enum class Often { Never, Sometimes, Always };
+struct RollSettings
+{
+    struct Range
+    {
+        int low, high;
+        bool operator== (const Range& o) const { return low == o.low && high == o.high; }
+    };
+    Range nodes { 4, 12 }, wires { 4, 8 };
+    std::array<bool, 3> waves { true, true, true };            // by Wave
+    int bend = 1;                                              // Surge and Swell: less, normal, more
+    Often spin = Often::Sometimes;
+    int wireLength = 1;                                        // short, mixed, long
+    Range octaves { -1, 2 };                                   // of the node pitches, from the root
+    Often chords = Often::Always, bass = Often::Always;
+    Range voices { 3, 4 };
+    std::array<bool, chordBeats.size()> lasts { false, true, true, false };
+
+    bool operator== (const RollSettings& o) const
+    {
+        return nodes == o.nodes && wires == o.wires && waves == o.waves && bend == o.bend && spin == o.spin && wireLength == o.wireLength
+            && octaves == o.octaves && chords == o.chords && bass == o.bass && voices == o.voices && lasts == o.lasts;
+    }
+};
+RollSettings tidied (RollSettings); // anything out of range brought back into it
 
 // The NOTES controls, as their host parameters have them.
 enum class NoteControl { Quantize, Strength, Length, Motion, VelocityMin, VelocityMax };
@@ -37,16 +64,19 @@ struct NoteControls
 };
 NoteControls rollNotes (int number);
 
-// The sound with this catalogue number: its motion, wires, pitches, scale and root, apart from
-// what is locked. It starts from a hand-tuned recipe, and is played silently and adjusted until
-// it lands in the density range. The same number, locks, locked parts, Sync switches and
-// density always give the same sound. Never allocates: the audio thread rolls too.
-Patch makeRoll (int number, const Patch& base, const Locks&, const Density&);
+// The sound with this catalogue number: its motion, wires, pitches, chords, scale and root,
+// apart from what is locked. Every part of it is drawn by itself, with no templates. It is
+// then played silently and adjusted until its melody lands in the density range. The same
+// number, locks, locked parts, Sync switches, density and settings always give the same
+// sound. Never allocates: the audio thread rolls too.
+Patch makeRoll (int number, const Patch& base, const Locks&, const Density&, const RollSettings& = {});
 
-// One section's own dice: MOTION, WIRES or PITCH.
-Patch rollSection (int number, const Patch& base, Section, const Locks&, const Density&);
+// One section's own dice, apart from NOTES. With no wire to play them, CHORDS' adds some,
+// unless WIRES is locked.
+Patch rollSection (int number, const Patch& base, Section, const Locks&, const Density&, const RollSettings& = {});
 
-// Notes a bar over eight bars of 4/4 at 120, after Chance and before Quantize.
+// Notes a bar over eight bars of 4/4 at 120, after Chance and before Quantize. Those of the
+// melody, or of everything when no wire plays one.
 float notesPerBar (const Patch&);
 
 } // namespace fd17

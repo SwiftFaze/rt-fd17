@@ -116,14 +116,16 @@ void Field::paintWire (juce::Graphics& g, const Palette& p, const Wire& w, int i
         }
     }
 
-    // What it adds, past the loud end.
-    if (w.pitch != 0 && grow >= 1.0f)
+    // What it plays, when that isn't the melody, and what it adds, past the loud end.
+    if (const auto part = w.part == Part::Melody ? juce::String() : juce::String (w.part == Part::Chord ? "CHORD" : "BASS");
+        (w.pitch != 0 || part.isNotEmpty()) && grow >= 1.0f)
     {
         g.setColour (isPicked ? p.cyan : p.dim);
         g.setFont (font (Face::Mono, 11.0f));
-        const auto at = juce::Rectangle<float> (40.0f, 14.0f).withCentre (loud + along * 16.0f)
+        const auto at = juce::Rectangle<float> (part.isEmpty() ? 40.0f : w.pitch == 0 ? 46.0f : 76.0f, 14.0f).withCentre (loud + juce::Point<float> (along.x * (part.isEmpty() ? 16.0f : 32.0f), along.y * 16.0f))
                             .constrainedWithin (getLocalBounds().toFloat().reduced (3.0f));
-        g.drawText ((w.pitch > 0 ? "+" : "") + juce::String (w.pitch), at, juce::Justification::centred, false);
+        const auto adds = w.pitch == 0 ? juce::String() : (w.pitch > 0 ? "+" : "") + juce::String (w.pitch);
+        g.drawText ((part + " " + adds).trim(), at, juce::Justification::centred, false);
     }
 }
 

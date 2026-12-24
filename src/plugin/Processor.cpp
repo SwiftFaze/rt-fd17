@@ -23,6 +23,7 @@ Processor::Processor (juce::File libraryFolder)
     free = state.getRawParameterValue (id::free);
     for (size_t i = 0; i < noteIds.size(); ++i)
         noteParameters[i] = state.getRawParameterValue (noteIds[i]);
+    rolling = rollingOnAudio = library.rollSettings();
     lastNotes = readNotes();
     visited.push_back ({ edited, lastNotes });
     out.ensureSize (Engine::maxEvents * 16);
@@ -173,6 +174,22 @@ void Processor::setDensity (Density d)
     projectChanged();
 }
 
+RollSettings Processor::rollSettings() const
+{
+    const juce::SpinLock::ScopedLockType lock (rollingLock);
+    return rolling;
+}
+
+void Processor::setRollSettings (const RollSettings& s)
+{
+    {
+        const juce::SpinLock::ScopedLockType lock (rollingLock);
+        rolling = tidied (s);
+    }
+    library.setRollSettings (rollSettings());
+    projectChanged();
+}
+
 void Processor::setLanding (Landing l)
 {
     landingWhen = (int) l;
@@ -184,7 +201,7 @@ void Processor::roll()
     if (! canRoll())
         return;
     const auto number = dice.nextInt (numRolls);
-    recall ({ makeRoll (number, shownPatch(), locks(), density()), locks()[Section::Notes] ? shownNotes() : rollNotes (number) });
+    recall ({ makeRoll (number, shownPatch(), locks(), density(), rollSettings()), locks()[Section::Notes] ? shownNotes() : rollNotes (number) });
 }
 
 void Processor::rollOwn (Section section)
@@ -195,7 +212,7 @@ void Processor::rollOwn (Section section)
     if (section == Section::Notes)
         recall ({ shownPatch(), rollNotes (number) });
     else
-        recall ({ rollSection (number, shownPatch(), section, locks(), density()), shownNotes() });
+        recall ({ rollSection (number, shownPatch(), section, locks(), density(), rollSettings()), shownNotes() });
 }
 
 void Processor::reset() { recall ({ startingPatch(), {} }); }
@@ -329,7 +346,12 @@ void Processor::rollFromSong (const Song& song)
         return;
     const auto slot = song.playing ? (uint64_t) std::llround (song.ppq * 4.0) : ++idleRolls;
     const auto number = (int) (hashOf (slot, song.playing ? 21 : 22, 0) % (uint64_t) numRolls);
-    arriving = makeRoll (number, held, locks(), density());
+    {
+        const juce::SpinLock::ScopedTryLockType lock (rollingLock);
+        if (lock.isLocked()) // or the ones from last time
+            rollingOnAudio = rolling;
+    }
+    arriving = makeRoll (number, held, locks(), density(), rollingOnAudio);
     notesArriving = {};
     if (! locks()[Section::Notes])
         notesArriving = { true, rollNotes (number), readNotes(), {} };
@@ -475,6 +497,7 @@ void Processor::publish()
         shown.y[(size_t) n] = (float) p.y;
     }
     shown.active = engine.isActive();
+    shown.chord = chordIndexAt (playing().harmony, engine.beat());
     shown.transposedTo = engine.transposedTo();
     waitingToLand = arrives;
     clockShown = clock;
@@ -591,6 +614,7 @@ void Processor::getStateInformation (juce::MemoryBlock& destination)
     xml.setAttribute ("least", fewestNotes.load());
     xml.setAttribute ("most", mostNotes.load());
     xml.setAttribute ("landing", landingWhen.load());
+    xml.addChildElement (toXml (rollSettings()).release());
     collectHistory();
     const auto played = withHistory ([] (const History& h) { return h.isEmpty() ? std::vector<uint8_t>() : h.save(); });
     if (! played.empty())
@@ -619,6 +643,12 @@ void Processor::setStateInformation (const void* data, int size)
              | (xml->getBoolAttribute ("rootLocked", true) ? 1 << (int) Section::Root : 0);
     setDensity ({ xml->getIntAttribute ("least", Density {}.least), xml->getIntAttribute ("most", Density {}.most) });
     landingWhen = juce::jlimit (0, 2, xml->getIntAttribute ("landing"));
+    if (const auto* rolls = xml->getChildByName ("Random"))
+    {
+        const auto settings = rollSettingsFromXml (rolls);
+        const juce::SpinLock::ScopedLockType lock (rollingLock);
+        rolling = settings;
+    }
     {
         collectHistory(); // what came before belongs to the project being replaced
         juce::MemoryOutputStream packed;

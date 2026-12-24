@@ -46,7 +46,7 @@ public:
     void silence();
 
     // A new sound: the nodes line up with the song again and waiting notes are dropped.
-    // Sounding ones finish.
+    // Sounding ones finish, but for a chord and its bass, which make way for the new ones.
     void newPatch() { numWaiting = 0; realign = true; }
 
     const NoteEvent* events() const { return out.data(); }
@@ -63,15 +63,21 @@ private:
     struct Waiting
     {
         int64_t due = 0; // samples from the start of the block
-        int node = 0, velocity = 0, step = 0, wirePitch = 0;
+        int node = 0, velocity = 0, step = 0, wirePitch = 0; // a chord's step is which voice
         int64_t length = 0;
+        Part part = Part::Melody;
+        bool follows = false; // moves to the chord
+        double beat = 0.0;    // where in the song, for the chord of the moment
     };
-    struct Sounding { bool on = false; int64_t endsIn = 0; int64_t startedAt = -1; int node = 0; };
+    struct Sounding { bool on = false; int64_t endsIn = 0; int64_t startedAt = -1; int node = 0; Part part = Part::Melody; };
+    struct Plucked { bool on = false; int node = 0, velocity = 0, wirePitch = 0; float stretch = 0.0f; };
 
     void emit (const NoteEvent&);
     void end (int pitch, int64_t sample);
     void tick (int64_t index, double start, double beatsPerSample, const Transport&, const Settings&, const Patch&);
     void wait (const Waiting&);
+    void strike (int64_t index, double start, double beatsPerSample, const Settings&, const Patch&);
+    int pitchOf (const Waiting&, const Settings&, const Patch&) const; // or -1 for a voice the chord has lost
     void moveTo (double beat, bool carryOn, const Transport&, const Settings&, const Patch&);
     void play (const Settings&, const Patch&, const NoteIn*, int numNotesIn, int numSamples);
 
@@ -84,7 +90,12 @@ private:
     int latch = -1;
     std::array<int64_t, maxNodes> lastStep {}; // of the grid, that each node played on
 
-    std::array<Waiting, maxWaiting> waiting {}; // soonest first, louder first at the same sample
+    // Chord and bass wires don't play when they're hit, but on the next strike of the
+    // progression. Where playback starts, or a sound does, there's always one.
+    std::array<Plucked, numParts> plucks {};
+    bool opening = false;
+
+    std::array<Waiting, maxWaiting> waiting {}; // soonest first, at the same sample chords first and then the louder
     int numWaiting = 0;
     std::array<Sounding, 128> sounding {};
     int numSounding = 0;

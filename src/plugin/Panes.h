@@ -34,7 +34,7 @@ private:
 class LfoPane : public juce::Component
 {
 public:
-    static constexpr int width = 508, height = 70;
+    static constexpr int width = 476, height = 70;
     LfoPane (Processor&, const juce::String& axis, AxisLfo Patch::*which);
     void refresh (const Patch&);
     void resized() override;
@@ -92,6 +92,43 @@ private:
     bool any = false;
 };
 
+// The progression: a column for each chord, as high as the step of the scale it's built on.
+// Dragging sideways draws across them. The one playing is lit.
+class ChordSteps : public juce::Component,
+                   public juce::SettableTooltipClient
+{
+public:
+    explicit ChordSteps (Processor&);
+    void refresh (const Patch&, int root, int playing); // -1 when nothing is
+
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent& e) override { setFrom (e); }
+    void mouseDrag (const juce::MouseEvent& e) override { setFrom (e); }
+
+private:
+    static constexpr int nameHeight = 16;
+    void setFrom (const juce::MouseEvent&);
+    Processor& processor;
+    Patch shown;
+    int rootShown = 60, lit = -1;
+};
+
+// The chords and the bass, and what the melody makes of them.
+class ChordPane : public juce::Component
+{
+public:
+    explicit ChordPane (Processor&);
+    void refresh (const Patch&, int root, int playing);
+    void resized() override;
+    void paint (juce::Graphics&) override;
+
+private:
+    ChordSteps steps;
+    PatchDial count, lasts, voices, chordStrikes, chordHold, bassStrikes, bassHold, lift, follow;
+    Segments spread;
+    bool hasChord = true, hasBass = true;
+};
+
 // The picked wire.
 class WirePane : public juce::Component
 {
@@ -109,6 +146,7 @@ private:
     Field& field;
     PatchDial pitch, chance, stretch;
     DirectionPicker direction;
+    Segments part;
     IconButton remove;
     juce::String title;
 };

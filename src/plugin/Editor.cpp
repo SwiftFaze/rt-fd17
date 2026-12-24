@@ -12,6 +12,7 @@ constexpr int contentLeft = obiWidth + pad, contentWidth = Panel::width - conten
 constexpr int columnWidth = 400, columnLeft = contentLeft + contentWidth - columnWidth;
 constexpr int fieldHeight = 490;
 constexpr int shelfTop = headHeight + fieldHeight + gap, shelfHeight = 118;
+constexpr int chordsTop = shelfTop + shelfHeight + gap, chordsHeight = 100;
 constexpr int historyHeight = 120, historyTop = Panel::height - historyHeight;
 
 struct Shelves
@@ -20,6 +21,7 @@ struct Shelves
     juce::Rectangle<int> wires { columnLeft, headHeight + 238, columnWidth, 122 };
     juce::Rectangle<int> notes { columnLeft, headHeight + 368, columnWidth, 122 };
     juce::Rectangle<int> motion { contentLeft, shelfTop, contentWidth, shelfHeight };
+    juce::Rectangle<int> chords { contentLeft, chordsTop, contentWidth, chordsHeight };
 };
 
 // Right of the shelf's name, with a margin all round.
@@ -204,7 +206,7 @@ Panel::SectionButtons::SectionButtons (const juce::String& w) : what (w), dice (
 Panel::Panel (Processor& p)
     : field (p), processor (p), texture (makeGrain()),
       back (Icon::Back, "Previous sound (Left arrow)"), forward (Icon::Forward, "Next sound (Right arrow)"),
-      star (Icon::Star, "Add to favourites (F)"), list (Icon::List, "Favourites"), reset (Icon::Reset, "Start over (Left arrow undoes)"),
+      star (Icon::Star, "Add to favourites (F)"), list (Icon::List, "Favourites"), reset (Icon::Reset, "Start over (Left arrow undoes)"), gear (Icon::Gear, "How Random works"),
       transpose (p, id::transpose, "Transpose"), speed (p, id::speed, "Speed"),
       run ("Run", "Keep going while Live is stopped"), free ("Free", "Never line up with the song"),
       runAttachment (*p.parameters().getParameter (id::run), run), freeAttachment (*p.parameters().getParameter (id::free), free),
@@ -213,10 +215,12 @@ Panel::Panel (Processor& p)
       quantize (p, id::quantize, "Quantize"), strength (p, id::strength, "Strength"), length (p, id::length, "Length"),
       motion (p, id::motion, "Motion"), velocityMin (p, id::velocityMin, "Vel min"), velocityMax (p, id::velocityMax, "Vel max"),
       x (p, "X", &Patch::x), y (p, "Y", &Patch::y),
+      spin (p, "Spin", -fastestSpin, fastestSpin, 1, 0, [] (const Patch& patch) { return patch.spin; },
+            [] (Patch& patch, double v) { patch.spin = juce::roundToInt (v); }, [] (const Patch& patch) { return spinText (patch.spin); }),
       nodes (p, "Nodes", 1, maxNodes, 1, 8, [] (const Patch& patch) { return patch.nodeCount; },
              [] (Patch& patch, double v) { patch.nodeCount = juce::roundToInt (v); }, [] (const Patch& patch) { return juce::String (patch.nodeCount); }),
-      fewest (p, false), most (p, true), landing ({ "Now", "Beat", "Bar" }, "When a roll lands"),
-      history (p), dragOut (history)
+      chords (p), fewest (p, false), most (p, true), landing ({ "Now", "Beat", "Bar" }, "When a roll lands"),
+      history (p), dragOut (history), settingsPage (p)
 {
     setLookAndFeel (&look);
     setWantsKeyboardFocus (true);
@@ -240,6 +244,8 @@ Panel::Panel (Processor& p)
     };
     list.onClick = [this] { showFavourites(); };
     reset.onClick = [this] { processor.reset(); };
+    gear.onClick = [this] { showSettings (! settingsPage.isVisible()); };
+    settingsPage.onClose = [this] { showSettings (false); };
     landing.setTooltip ("When a roll takes over");
     landing.onPick = [this] (int i) { processor.setLanding ((Landing) i); };
     for (int i = 0; i < numDice; ++i)
@@ -267,10 +273,12 @@ Panel::Panel (Processor& p)
     velocityMin.setTooltip ("Velocity at a wire's thin end");
     velocityMax.setTooltip ("Velocity at a wire's thick end");
     nodes.setTooltip ("How many nodes");
-    for (auto* c : std::initializer_list<juce::Component*> { &obi, &chevrons, &back, &forward, &star, &list, &reset, &fewest, &most, &landing, &history, &dragOut, &field, &transpose, &speed, &run, &free, &scale, &root, &scaleLock, &rootLock, &pitches, &wire, &quantize, &strength,
-                                                             &length, &motion, &velocityMin, &velocityMax, &x, &y, &nodes })
+    spin.setTooltip ("Turns everything round the middle");
+    for (auto* c : std::initializer_list<juce::Component*> { &obi, &chevrons, &back, &forward, &star, &list, &reset, &gear, &fewest, &most, &landing, &history, &dragOut, &field, &transpose, &speed, &run, &free, &scale, &root, &scaleLock, &rootLock, &pitches, &wire, &quantize, &strength,
+                                                             &length, &motion, &velocityMin, &velocityMax, &x, &y, &spin, &nodes, &chords })
         addAndMakeVisible (c);
     addChildComponent (switchedOff);
+    addChildComponent (settingsPage);
     setSize (width, height);
     setLight (processor.library.lightTheme());
     refresh();
@@ -323,6 +331,8 @@ void Panel::refresh()
     x.refresh (patch);
     y.refresh (patch);
     nodes.refresh (patch);
+    spin.refresh (patch);
+    chords.refresh (patch, transposed >= 0 ? transposed : patch.root, processor.display().active ? processor.display().chord.load() : -1);
     scale.setButtonText (scales[(size_t) patch.scale].name);
     // A note held from a clip shows beside the root it stands in for.
     root.setButtonText (transposed >= 0 && transposed != patch.root ? noteName (patch.root) + " > " + noteName (transposed) : noteName (patch.root));
@@ -380,6 +390,7 @@ void Panel::paint (juce::Graphics& g)
     drawRail (g, p, s.wires, "WIRES");
     drawRail (g, p, s.notes, "NOTES");
     drawRail (g, p, s.motion, "MOTION");
+    drawRail (g, p, s.chords, "CHORDS");
     // The foot runs from the obi to the edge, like RT-TOIL's deck.
     g.setColour (p.raised);
     g.fillRect (obiWidth, historyTop, width - obiWidth, historyHeight);
@@ -399,7 +410,7 @@ void Panel::resized()
     obi.setBounds (0, 0, obiWidth, height - chevronHeight);
     chevrons.setBounds (0, height - chevronHeight, obiWidth, chevronHeight);
     auto button = contentLeft + 326;
-    for (auto* b : { &back, &forward, &star, &list, &reset })
+    for (auto* b : { &back, &forward, &star, &list, &reset, &gear })
     {
         b->setBounds (button, (headHeight - buttonSize) / 2, buttonSize, buttonSize);
         button += buttonSize + 6;
@@ -415,12 +426,15 @@ void Panel::resized()
     corner (Section::Wires, s.wires);
     corner (Section::Pitch, s.pitch);
     corner (Section::Notes, s.notes);
+    corner (Section::Chords, s.chords);
+    chords.setBounds (inside (s.chords).withTrimmedRight (2 * smallButton + 10));
     // How Random rolls, after the buttons.
-    fewest.setBounds (button + 18, 2, 64, 52);
-    most.setBounds (button + 82, 2, 64, 52);
-    landing.setBounds (button + 154, (headHeight - buttonSize) / 2, 138, buttonSize);
+    fewest.setBounds (button + 6, 2, 64, 52);
+    most.setBounds (button + 70, 2, 64, 52);
+    landing.setBounds (button + 140, (headHeight - buttonSize) / 2, 138, buttonSize);
     field.setBounds (contentLeft, headHeight, columnLeft - gap - contentLeft, fieldHeight);
-    switchedOff.setBounds (contentLeft, headHeight, contentWidth, shelfTop + shelfHeight - headHeight);
+    switchedOff.setBounds (contentLeft, headHeight, contentWidth, chordsTop + chordsHeight - headHeight);
+    settingsPage.setBounds (contentLeft, headHeight, contentWidth, historyTop - headHeight);
 
     const auto right = contentLeft + contentWidth;
     dragOut.setBounds (right - 100, historyTop + 10, 100, historyHeight - 20);
@@ -456,6 +470,7 @@ void Panel::resized()
     m.removeFromLeft (16);
     y.setBounds (m.removeFromLeft (LfoPane::width));
     m.removeFromLeft (16);
+    spin.setBounds (m.removeFromLeft (m.getWidth() / 2));
     nodes.setBounds (m);
 }
 
@@ -485,6 +500,19 @@ void Panel::setLight (bool light)
     chevrons.setTooltip (light ? "Switch to the dark theme" : "Switch to the light theme");
     sendLookAndFeelChange();
     repaint();
+}
+
+void Panel::showSettings (bool show)
+{
+    gear.setToggleState (show, juce::dontSendNotification);
+    gear.setTooltip (show ? "Close (Esc)" : "How Random works");
+    if (show)
+        settingsPage.show();
+    else
+    {
+        settingsPage.setVisible (false);
+        grabKeyboardFocus();
+    }
 }
 
 void Panel::roll()

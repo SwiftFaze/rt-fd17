@@ -2,6 +2,7 @@
 
 #include "HistoryStrip.h"
 #include "Panes.h"
+#include "Settings.h"
 
 namespace fd17
 {
@@ -66,7 +67,7 @@ class Panel : public juce::Component,
               private juce::Timer
 {
 public:
-    static constexpr int width = 1280, height = 800;
+    static constexpr int width = 1280, height = 908;
 
     explicit Panel (Processor&);
     ~Panel() override;
@@ -78,6 +79,7 @@ public:
     void showRollAt (double ms); // for the host check: the roll, frozen that long after the press
     Field field;
     HistoryStrip& strip() { return history; }
+    void showSettings (bool);
 
 private:
     void timerCallback() override { refresh(); }
@@ -105,7 +107,7 @@ private:
         juce::String what;
         IconButton dice, lock;
     };
-    std::array<SectionButtons, numDice> sections { SectionButtons { "motion" }, SectionButtons { "wires" }, SectionButtons { "pitches" }, SectionButtons { "notes" } };
+    std::array<SectionButtons, numDice> sections { SectionButtons { "motion" }, SectionButtons { "wires" }, SectionButtons { "pitches" }, SectionButtons { "notes" }, SectionButtons { "chords" } };
     void showFavourites();
     void showScales();
     void showRoots();
@@ -118,7 +120,7 @@ private:
 
     Obi obi;
     Chevrons chevrons;
-    IconButton back, forward, star, list, reset;
+    IconButton back, forward, star, list, reset, gear;
     HostDial transpose, speed;
     OutlineButton run, free;
     juce::ButtonParameterAttachment runAttachment, freeAttachment;
@@ -130,13 +132,15 @@ private:
     WirePane wire;
     HostDial quantize, strength, length, motion, velocityMin, velocityMax;
     LfoPane x, y;
-    PatchDial nodes;
+    PatchDial spin, nodes;
+    ChordPane chords;
     DensityDial fewest, most;
     Segments landing;
     HistoryStrip history;
     DragTile dragOut;
 
     SwitchedOff switchedOff;
+    SettingsPage settingsPage;
     juce::TooltipWindow tooltips { this, 900 };
 };
 

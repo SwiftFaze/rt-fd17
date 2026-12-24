@@ -13,6 +13,8 @@ that track, pick RT-FD17 in the box under it, and set Monitor to In. Press play,
 to hear it with Live stopped.
 
 **The field.** One to twelve nodes drift on two LFOs, one sideways and one up and down.
+Each is a sine, a triangle or a random path. FM bends each node's speed by chance, and AM
+its swing. Speed slows everything, down to a sixteenth.
 When a node crosses a wire, its note plays. Where it hits sets how loud: the thin end of a
 wire is quiet, the thick end loud.
 
@@ -20,6 +22,10 @@ wire is quiet, the thick end loud.
 Delete to remove it. The picked wire's Pitch is added to every note played on it, Chance
 sets how often it answers, Length stretches its notes, and it can be hit from both sides or
 just one.
+
+**Free.** The nodes follow the song, so a loop plays the same notes each time round. With
+**Free** on they carry on regardless, and every pass is different. A render won't repeat
+either: drag what you like out of the history.
 
 **Pitch.** Each bar is a node's note, kept in the scale. The square under it mutes the node.
 A key played into the track moves everything to that root until playback stops.
@@ -29,9 +35,9 @@ makes faster nodes play shorter notes. Vel Min and Max set how quiet and loud wi
 
 **Random.** The red strip, or `R`. Every roll has a number and lands between Fewest and Most
 notes a bar, right away or on the next beat or bar. Each section has a dice for itself and a
-lock that keeps Random away. Scale, root and the note controls only change from their own
-dice. Left and right arrows go back and forward, `F` keeps a favourite, and the circular
-arrow starts over. Changes to the note controls are undone in Live instead of with Back.
+lock that keeps Random away. The scale and the root have locks of their own, on to begin
+with: open them and Random, or the dice in PITCH, changes the key too. Left and right arrows go back and forward, `F` keeps a favourite, and the circular
+arrow starts over.
 
 **Automation.** Automate **Random** to roll from the song. The same place in the song always
 gives the same roll, so every render plays the same notes.

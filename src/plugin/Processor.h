@@ -22,16 +22,19 @@ public:
 
     //== The sound. Message thread.
     Patch shownPatch() const; // what is playing now, which automation may have rolled
+    NoteControls shownNotes() const; // the same for the NOTES controls
+    Sound shownSound() const { return { shownPatch(), shownNotes() }; }
     void edit (const std::function<void (Patch&)>&); // a change by hand. Keeps an automated roll
 
     void roll();
     void rollOwn (Section); // a section's own dice
+    bool canRollOwn (Section) const;
     void reset();           // back to the starting sound. Back undoes it
     void goBack() { travel (-1); }
     void goForward() { travel (1); }
     bool canGoBack() const { return cursor > 0; }
     bool canGoForward() const { return cursor + 1 < visited.size(); }
-    void recall (const Patch&); // adds it to the history
+    void recall (const Sound&); // adds it to the history
 
     Locks locks() const;
     void setLocked (Section, bool);
@@ -91,9 +94,10 @@ public:
 private:
     Patch editedPatch() const;
     void apply (const Patch&, bool newSound);
-    void remember (const Patch&);
+    void remember (const Sound&);
     void travel (int steps);
-    void rollNotes (int number);
+    void setNotes (const NoteControls&);
+    void switchTo (const Sound&);
     void projectChanged();
     void timerCallback() override { collectHistory(); }
 
@@ -105,11 +109,14 @@ private:
     void takeIncoming();
     void rollFromSong (const Song&);
     void dropOverlay();
-    void land (const Patch&, bool isOverlay);
+    void land();
+    void play (const Patch&, bool isOverlay);
+    NoteControls readNotes() const;
+    NoteControls playingNotes();
     const Patch& playing() const { return overlayOn ? overlay : held; }
     int samplesToLanding (const Song&, double from, int numSamples) const;
     void run (const Song&, const Settings&, int start, int numSamples, int numIn, juce::MidiBuffer&);
-    Settings readSettings() const;
+    Settings readSettings (const NoteControls&) const;
     Song readSong() const;
     void send (juce::MidiBuffer&, int offset);
     void log (const HistoryItem&);
@@ -118,7 +125,8 @@ private:
     void publish();
 
     juce::AudioProcessorValueTreeState state;
-    std::atomic<float>*random, *runs, *transpose, *speed, *quantize, *strength, *length, *motion, *velocityMin, *velocityMax;
+    std::atomic<float>*random, *runs, *transpose, *speed, *free;
+    std::array<std::atomic<float>*, 6> noteParameters; // by NoteControl
 
     mutable juce::SpinLock editedLock;
     Patch edited = startingPatch();
@@ -131,7 +139,8 @@ private:
     juce::SpinLock incomingLock;
     Incoming incoming;
 
-    std::atomic<int> lockBits { 0 }; // by Section
+    static constexpr int keyLocks = 1 << (int) Section::Scale | 1 << (int) Section::Root;
+    std::atomic<int> lockBits { keyLocks }; // by Section. The key stays put unless it's let go
     std::atomic<int> fewestNotes { Density {}.least }, mostNotes { Density {}.most };
     std::atomic<int> landingWhen { 0 };
     std::atomic<bool> waitingToLand { false };
@@ -141,6 +150,16 @@ private:
     Engine engine;
     Patch held = startingPatch(), overlay, arriving;
     bool overlayOn = false, overlayDirty = false, arrives = false, arrivingIsOverlay = false;
+    // An automated roll's NOTES can't go into the host's parameters, so they play over them.
+    // One that's then changed by hand or by automation goes its own way.
+    struct NotesOver
+    {
+        bool on = false;
+        NoteControls rolled, from;
+        std::array<bool, 6> taken {};
+    };
+    NotesOver notesOver, notesArriving;
+    NoteControls lastNotes; // a roll that waits for its bar has set the parameters already: these play until then
     bool randomWasDown = false, wasPlaying = false;
     double lastPpq = 0.0;
     uint64_t idleRolls = 0;
@@ -159,10 +178,11 @@ private:
     // What the audio thread rolled, for the window.
     mutable juce::SpinLock overlayLock;
     Patch overlayShown;
+    std::array<std::atomic<float>, 6> overlayNotesShown {};
     std::atomic<bool> overlayIsShown { false };
 
     // Message thread only.
-    std::vector<Patch> visited;
+    std::vector<Sound> visited;
     size_t cursor = 0;
     juce::Random dice;
 

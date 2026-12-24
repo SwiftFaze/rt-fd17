@@ -24,16 +24,17 @@ class HostDial : public Dial
 {
 public:
     HostDial (Processor&, const char* parameter, const juce::String& label);
+    void show (float); // what's playing, which automation may have rolled over the parameter
 
 private:
     juce::SliderParameterAttachment attachment;
 };
 
-// One axis of the motion: wave, sync and four dials.
+// One axis of the motion: wave, sync and six dials.
 class LfoPane : public juce::Component
 {
 public:
-    static constexpr int width = 326, height = 70;
+    static constexpr int width = 508, height = 70;
     LfoPane (Processor&, const juce::String& axis, AxisLfo Patch::*which);
     void refresh (const Patch&);
     void resized() override;
@@ -42,7 +43,7 @@ private:
     AxisLfo Patch::*which;
     Segments wave;
     OutlineButton sync;
-    PatchDial freq, phase, variation, amp;
+    PatchDial freq, phase, variation, amp, fm, am;
 };
 
 // A bar for each node, up or down from the root in steps of the scale, and a square under

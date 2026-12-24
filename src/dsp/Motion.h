@@ -1,16 +1,53 @@
 #pragma once
 
 // Where the nodes are. A position depends only on the place in the song, until a speed is
-// changed by hand: then each node carries on from where it was.
+// changed by hand, or the motion runs free: then each node carries on from where it was.
 
 #include "Patch.h"
+#include "Rng.h"
+
+#include <cstdint>
 
 namespace fd17
 {
 
 struct Point { double x = 0.0, y = 0.0; };
 
-// -1 to 1. A quarter cycle ahead of a plain sine for both shapes when cycles is 0.25.
+// Chance as a smooth curve: from one random level to the next over each whole number, the
+// same wherever it's asked from. A stream is a place to start in the one list of levels.
+class Drift
+{
+public:
+    static uint32_t stream (int seed, int axis, int which) { return (uint32_t) hashOf ((uint64_t) seed, (uint64_t) axis, (uint64_t) which); }
+
+    template <typename Number>
+    static Number at (Number place, uint32_t stream) // -1 to 1
+    {
+        const auto cut = (int) place; // much quicker than floor
+        const auto whole = cut - (place < (Number) cut ? 1 : 0);
+        const auto t = place - (Number) whole;
+        const auto i = (uint32_t) whole + stream;
+        const auto a = (Number) levels[i % size], b = (Number) levels[(i + 1) % size];
+        return a + (b - a) * t * t * ((Number) 3 - (Number) 2 * t);
+    }
+
+private:
+    static constexpr uint32_t size = 1024;
+    static std::array<float, size> makeLevels()
+    {
+        std::array<float, size> all;
+        Rng rng (0xd21f7);
+        for (auto& level : all)
+        {
+            const auto v = rng.bipolar(); // leaning outwards, so nodes reach the edges
+            level = (v < 0.0f ? -1.0f : 1.0f) * std::pow (std::abs (v), 0.6f);
+        }
+        return all;
+    }
+    inline static const std::array<float, size> levels = makeLevels();
+};
+
+// -1 to 1. Both of these start at zero and peak at a quarter.
 inline double waveAt (Wave wave, double cycles)
 {
     const auto t = cycles - std::floor (cycles);
@@ -18,6 +55,31 @@ inline double waveAt (Wave wave, double cycles)
         return std::sin (6.283185307179586 * t);
     return t < 0.25 ? 4.0 * t : t < 0.75 ? 2.0 - 4.0 * t : 4.0 * t - 4.0;
 }
+
+// One node's swing along one axis. The random wave is one path that all nodes follow, as
+// they do the others. FM and AM differ from node to node, which pulls the ribbon apart.
+struct Swing
+{
+    Swing (const AxisLfo& l, int axis, int node)
+        : lfo (l), path (Drift::stream (l.seed, axis, 0)), speeds (Drift::stream (l.seed, axis, 100 + node)), swings (Drift::stream (l.seed, axis, 200 + node)) {}
+
+    bool isPlain() const { return lfo.wave != Wave::Random && lfo.fm <= 0.0f && lfo.am <= 0.0f; }
+
+    // Fully up, a node goes from backwards at twice the speed to forwards at four times. It
+    // never strays more than a cycle, so it stays near the song.
+    template <typename Number, typename Shape>
+    Number at (Number cycles, Shape&& shape) const
+    {
+        const auto bent = lfo.fm > 0.0f ? cycles + (Number) lfo.fm * Drift::at (cycles, speeds) : cycles;
+        const auto v = lfo.wave == Wave::Random ? Drift::at (bent * (Number) 2, path) : shape (bent);
+        const auto less = lfo.am > 0.0f ? (Number) lfo.am * ((Number) 0.5 + (Number) 0.5 * Drift::at (cycles, swings)) : (Number) 0;
+        return (Number) lfo.amp * v * ((Number) 1 - less);
+    }
+    double at (double cycles) const { return at (cycles, [this] (double c) { return waveAt (lfo.wave, c); }); }
+
+    const AxisLfo& lfo;
+    uint32_t path, speeds, swings;
+};
 
 // Cycles a beat for one node. Capped, so a node never outruns the ticks it's looked at on.
 inline double nodeRate (const AxisLfo& lfo, int node, double speed, double bpm)
@@ -36,6 +98,14 @@ public:
         rates = ratesOf (p, speed, bpm);
     }
 
+    // The song went from one place to another, and the nodes stay where they are.
+    void carry (double from, double to)
+    {
+        for (size_t axis = 0; axis < 2; ++axis)
+            for (size_t i = 0; i < maxNodes; ++i)
+                offset[axis][i] += (from - to) * rates[axis][i];
+    }
+
     // Call before asking for positions. If a speed changed since last time, every node
     // stays where it is at this beat and goes on from there.
     void update (const Patch& p, double speed, double bpm, double beat)
@@ -51,8 +121,8 @@ public:
     Point at (const Patch& p, int node, double beat) const
     {
         const auto i = (size_t) node;
-        return { p.x.amp * waveAt (p.x.wave, beat * rates[0][i] + node * phaseCycles (p.x.phase) + offset[0][i]),
-                 p.y.amp * waveAt (p.y.wave, beat * rates[1][i] + node * phaseCycles (p.y.phase) + 0.25 + offset[1][i]) };
+        return { Swing (p.x, 0, node).at (beat * rates[0][i] + node * phaseCycles (p.x.phase) + offset[0][i]),
+                 Swing (p.y, 1, node).at (beat * rates[1][i] + node * phaseCycles (p.y.phase) + 0.25 + offset[1][i]) };
     }
 
 private:

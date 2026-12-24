@@ -105,7 +105,7 @@ private:
         juce::String what;
         IconButton dice, lock;
     };
-    std::array<SectionButtons, numSections> sections { SectionButtons { "motion" }, SectionButtons { "wires" }, SectionButtons { "pitches, scale and root" }, SectionButtons { "notes" } };
+    std::array<SectionButtons, numDice> sections { SectionButtons { "motion" }, SectionButtons { "wires" }, SectionButtons { "pitches" }, SectionButtons { "notes" } };
     void showFavourites();
     void showScales();
     void showRoots();
@@ -113,17 +113,19 @@ private:
     Processor& processor;
     Look look;
     juce::Image texture;
-    Patch shown;
+    Sound shown;
     bool shownIsFavourite = false;
 
     Obi obi;
     Chevrons chevrons;
     IconButton back, forward, star, list, reset;
     HostDial transpose, speed;
-    OutlineButton run;
-    juce::ButtonParameterAttachment runAttachment;
+    OutlineButton run, free;
+    juce::ButtonParameterAttachment runAttachment, freeAttachment;
 
     OutlineButton scale, root;
+    IconButton scaleLock, rootLock;
+    void showLock (IconButton&, Section, const juce::String& what);
     PitchBars pitches;
     WirePane wire;
     HostDial quantize, strength, length, motion, velocityMin, velocityMax;

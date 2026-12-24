@@ -108,7 +108,7 @@ TEST (repeatable, "a number always gives the same sound")
     CHECK (makeRoll (1, base, {}, {}) != makeRoll (2, base, {}, {}));
 }
 
-TEST (locks, "locked sections come through untouched, and scale and root always do")
+TEST (locks, "locked sections come through untouched, the scale and root each with its own lock")
 {
     auto base = startingPatch();
     base.scale = 7;
@@ -116,16 +116,23 @@ TEST (locks, "locked sections come through untouched, and scale and root always 
     const auto sameWires = [] (const Patch& a, const Patch& b) { return a.wireCount == b.wireCount && std::equal (a.wires.begin(), a.wires.begin() + a.wireCount, b.wires.begin()); };
     for (int n = 0; n < 500; ++n)
     {
-        const auto m = makeRoll (n, base, locked ({ Section::Motion }), {});
+        const auto m = makeRoll (n, base, locked ({ Section::Motion, Section::Scale, Section::Root }), {});
         CHECK (m.x == base.x && m.y == base.y && m.nodeCount == base.nodeCount && ! sameWires (m, base));
-        const auto w = makeRoll (n, base, locked ({ Section::Wires }), {});
+        const auto w = makeRoll (n, base, locked ({ Section::Wires, Section::Scale, Section::Root }), {});
         CHECK (sameWires (w, base) && ! (w.x == base.x));
         const auto p = makeRoll (n, base, locked ({ Section::Pitch }), {});
         CHECK (p.nodes == base.nodes);
         CHECK (m.scale == 7 && m.root == 51 && w.scale == 7 && w.root == 51);
-        const auto own = rollSection (n, base, Section::Pitch, {});
+        const auto own = rollSection (n, base, Section::Pitch, {}, {});
         CHECK (own.x == base.x && sameWires (own, base) && own.root >= 48 && own.root <= 67 && own.scale < 11);
-        const auto wires = rollSection (n, base, Section::Wires, {});
+        const auto wires = rollSection (n, base, Section::Wires, {}, {});
+        const auto keyKept = rollSection (n, base, Section::Pitch, locked ({ Section::Scale, Section::Root }), {});
+        CHECK (keyKept.scale == 7 && keyKept.root == 51 && keyKept.nodes != base.nodes);
+        const auto scaleKept = rollSection (n, base, Section::Pitch, locked ({ Section::Scale }), {}), rootKept = rollSection (n, base, Section::Pitch, locked ({ Section::Root }), {});
+        CHECK (scaleKept.scale == 7 && scaleKept.root == own.root && rootKept.root == 51 && rootKept.scale == own.scale);
+        const auto pitchesKept = rollSection (n, base, Section::Pitch, locked ({ Section::Pitch }), {});
+        CHECK (pitchesKept.nodes == base.nodes && pitchesKept.scale == own.scale);
+        CHECK (wires.scale == 7 && wires.root == 51);
         CHECK (wires.x == base.x && wires.nodes == base.nodes && ! sameWires (wires, base));
     }
 }
@@ -139,7 +146,7 @@ TEST (valid, "every roll is a sound the window could have made")
         const auto p = makeRoll (n, base, {}, { 1 + n % 40, 1 + n % 64 });
         CHECK (p.nodeCount >= 1 && p.nodeCount <= maxNodes && p.wireCount >= 1 && p.wireCount <= maxWires);
         for (const auto& lfo : { p.x, p.y })
-            for (const auto v : { lfo.freq, lfo.phase, lfo.variation, lfo.amp })
+            for (const auto v : { lfo.freq, lfo.phase, lfo.variation, lfo.amp, lfo.fm, lfo.am })
                 CHECK (v >= 0.0f && v <= 1.0f);
         for (int i = 0; i < p.wireCount; ++i)
         {
@@ -150,6 +157,16 @@ TEST (valid, "every roll is a sound the window could have made")
         }
         for (const auto& node : p.nodes)
             CHECK (std::abs (node.step) <= highestStep (p.scale));
+    }
+}
+
+TEST (notes, "rolled note controls are in range, and the quietest is below the loudest")
+{
+    for (int n = 0; n < numRolls; ++n)
+    {
+        const auto c = rollNotes (n);
+        CHECK (c[NoteControl::Quantize] >= 3 && c[NoteControl::Quantize] <= 7 && c[NoteControl::Length] >= 1 && c[NoteControl::Length] <= 8);
+        CHECK (c[NoteControl::VelocityMin] < c[NoteControl::VelocityMax] && c[NoteControl::VelocityMax] <= 127 && c == rollNotes (n));
     }
 }
 
@@ -181,8 +198,20 @@ TEST (cost, "rolling never allocates, and is quick enough for the audio thread")
         (void) notes;
         best = std::min (best, std::chrono::duration<double, std::micro> (std::chrono::steady_clock::now() - from).count());
     }
-    std::printf ("      12 tries at 12 nodes and 8 wires: %.0f us\n", best * 12.0);
-    CHECK (best * 12.0 < 500.0);
+    std::printf ("      8 tries at 12 nodes and 8 wires: %.0f us\n", best * 8.0);
+    CHECK (best * 8.0 < 500.0);
+    busiest.x.wave = busiest.y.wave = Wave::Random;
+    busiest.x.fm = busiest.y.fm = busiest.x.am = busiest.y.am = 1.0f;
+    best = 1.0e9;
+    for (int i = 0; i < 200; ++i)
+    {
+        const auto from = std::chrono::steady_clock::now();
+        volatile auto notes = notesPerBar (busiest);
+        (void) notes;
+        best = std::min (best, std::chrono::duration<double, std::micro> (std::chrono::steady_clock::now() - from).count());
+    }
+    std::printf ("      the same with everything random: %.0f us\n", best * 8.0);
+    CHECK (best * 8.0 < 1300.0); // a block of 64 at 48k, only when automation rolls
 }
 
 } // namespace

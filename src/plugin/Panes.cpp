@@ -26,14 +26,20 @@ HostDial::HostDial (Processor& p, const char* parameter, const juce::String& lab
 {
     auto* param = p.parameters().getParameter (parameter);
     setDoubleClickReturnValue (true, param->convertFrom0to1 (param->getDefaultValue()));
-    valueText = [param] { return param->getCurrentValueAsText(); };
-    bipolar = param->getNormalisableRange().start < 0.0f;
+    valueText = [this, param] { return param->getText (param->convertTo0to1 ((float) getValue()), 32); };
+    bipolar = param->getNormalisableRange().start < 0.0f && param->getNormalisableRange().end > 0.0f;
+}
+
+void HostDial::show (float v)
+{
+    if (! isMouseButtonDown())
+        setValue (v, juce::dontSendNotification);
 }
 
 //==============================================================================
 
 LfoPane::LfoPane (Processor& p, const juce::String& axis, AxisLfo Patch::*w)
-    : which (w), wave ({ "Sine", "Tri" }, axis + " wave"), sync ("Sync", "Lock the speed to the beat"),
+    : which (w), wave ({ "Sine", "Tri", "Rand" }, axis + " wave"), sync ("Sync", "Lock the speed to the beat"),
       freq (p, "Freq", 0.0, 1.0, 0.0, 0.5, [w] (const Patch& x) { return (x.*w).freq; },
             [w] (Patch& x, double v) { (x.*w).freq = (float) v; }, [w] (const Patch& x) { return freqText (x.*w); }),
       phase (p, "Phase", 0.0, 1.0, 0.0, 0.5, [w] (const Patch& x) { return (x.*w).phase; },
@@ -41,16 +47,22 @@ LfoPane::LfoPane (Processor& p, const juce::String& axis, AxisLfo Patch::*w)
       variation (p, "Vary", 0.0, 1.0, 0.0, 0.0, [w] (const Patch& x) { return (x.*w).variation; },
                  [w] (Patch& x, double v) { (x.*w).variation = (float) v; }, [w] (const Patch& x) { return variationText ((x.*w).variation); }),
       amp (p, "Amp", 0.0, 1.0, 0.0, 0.9, [w] (const Patch& x) { return (x.*w).amp; },
-           [w] (Patch& x, double v) { (x.*w).amp = (float) v; }, [w] (const Patch& x) { return percentText ((x.*w).amp); })
+           [w] (Patch& x, double v) { (x.*w).amp = (float) v; }, [w] (const Patch& x) { return percentText ((x.*w).amp); }),
+      fm (p, "FM", 0.0, 1.0, 0.0, 0.0, [w] (const Patch& x) { return (x.*w).fm; },
+          [w] (Patch& x, double v) { (x.*w).fm = (float) v; }, [w] (const Patch& x) { return percentText ((x.*w).fm); }),
+      am (p, "AM", 0.0, 1.0, 0.0, 0.0, [w] (const Patch& x) { return (x.*w).am; },
+          [w] (Patch& x, double v) { (x.*w).am = (float) v; }, [w] (const Patch& x) { return percentText ((x.*w).am); })
 {
     freq.setTooltip ("Speed across this axis");
     phase.setTooltip ("Spread between neighbours");
     variation.setTooltip ("How much faster each node is");
     amp.setTooltip ("How far the nodes swing");
+    fm.setTooltip ("Random speed, node by node");
+    am.setTooltip ("Random swing, node by node");
     wave.setTooltip ("Shape of the swing");
     wave.onPick = [&p, w] (int i) { p.edit ([&] (Patch& x) { (x.*w).wave = (Wave) i; }); };
     sync.onClick = [&p, w] { p.edit ([&] (Patch& x) { (x.*w).sync = ! (x.*w).sync; }); };
-    for (auto* c : std::initializer_list<juce::Component*> { &wave, &sync, &freq, &phase, &variation, &amp })
+    for (auto* c : std::initializer_list<juce::Component*> { &wave, &sync, &freq, &phase, &variation, &amp, &fm, &am })
         addAndMakeVisible (c);
 }
 
@@ -58,19 +70,19 @@ void LfoPane::refresh (const Patch& p)
 {
     wave.setSelected ((int) (p.*which).wave);
     sync.setToggleState ((p.*which).sync, juce::dontSendNotification);
-    for (auto* d : { &freq, &phase, &variation, &amp })
+    for (auto* d : { &freq, &phase, &variation, &amp, &fm, &am })
         d->refresh (p);
 }
 
 void LfoPane::resized()
 {
     auto area = getLocalBounds();
-    auto left = area.removeFromLeft (84).withSizeKeepingCentre (84, 50);
+    auto left = area.removeFromLeft (126).withSizeKeepingCentre (126, 50);
     wave.setBounds (left.removeFromTop (22));
     sync.setBounds (left.removeFromBottom (22));
-    area.removeFromLeft (4);
-    const auto each = area.getWidth() / 4;
-    for (auto* d : { &freq, &phase, &variation, &amp })
+    area.removeFromLeft (6);
+    const auto each = area.getWidth() / 6;
+    for (auto* d : { &freq, &phase, &variation, &amp, &fm, &am })
         d->setBounds (area.removeFromLeft (each));
 }
 

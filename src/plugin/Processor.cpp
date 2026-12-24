@@ -20,13 +20,11 @@ Processor::Processor (juce::File libraryFolder)
     runs = state.getRawParameterValue (id::run);
     transpose = state.getRawParameterValue (id::transpose);
     speed = state.getRawParameterValue (id::speed);
-    quantize = state.getRawParameterValue (id::quantize);
-    strength = state.getRawParameterValue (id::strength);
-    length = state.getRawParameterValue (id::length);
-    motion = state.getRawParameterValue (id::motion);
-    velocityMin = state.getRawParameterValue (id::velocityMin);
-    velocityMax = state.getRawParameterValue (id::velocityMax);
-    visited.push_back (edited);
+    free = state.getRawParameterValue (id::free);
+    for (size_t i = 0; i < noteIds.size(); ++i)
+        noteParameters[i] = state.getRawParameterValue (noteIds[i]);
+    lastNotes = readNotes();
+    visited.push_back ({ edited, lastNotes });
     out.ensureSize (Engine::maxEvents * 16);
     startTimerHz (10);
 }
@@ -47,6 +45,30 @@ Patch Processor::shownPatch() const
         return overlayShown;
     }
     return editedPatch();
+}
+
+NoteControls Processor::shownNotes() const
+{
+    if (! overlayIsShown)
+        return readNotes();
+    NoteControls n;
+    for (size_t i = 0; i < n.value.size(); ++i)
+        n.value[i] = overlayNotesShown[i];
+    return n;
+}
+
+// Into the host's parameters, and only those that change.
+void Processor::setNotes (const NoteControls& wanted)
+{
+    const auto now = readNotes();
+    for (size_t i = 0; i < noteIds.size(); ++i)
+        if (std::abs (wanted.value[i] - now.value[i]) >= 1.0e-3f)
+        {
+            auto* p = state.getParameter (noteIds[i]);
+            p->beginChangeGesture();
+            p->setValueNotifyingHost (p->convertTo0to1 (wanted.value[i]));
+            p->endChangeGesture();
+        }
 }
 
 void Processor::projectChanged() { updateHostDisplay (ChangeDetails {}.withNonParameterStateChanged (true)); }
@@ -73,14 +95,17 @@ void Processor::edit (const std::function<void (Patch&)>& change)
     const auto before = shownPatch();
     auto patch = before;
     change (patch);
-    if (patch != before)
-        apply (patch, false);
+    if (patch == before)
+        return;
+    if (overlayIsShown)
+        setNotes (shownNotes()); // keeping an automated roll keeps its NOTES
+    apply (patch, false);
 }
 
-void Processor::remember (const Patch& patch)
+void Processor::remember (const Sound& sound)
 {
     visited.resize (cursor + 1);
-    visited.push_back (patch);
+    visited.push_back (sound);
     if (visited.size() > historyLimit)
         visited.erase (visited.begin());
     cursor = visited.size() - 1;
@@ -91,16 +116,27 @@ void Processor::travel (int steps)
     const auto target = (int) cursor + steps;
     if (target < 0 || target >= (int) visited.size())
         return;
-    visited[cursor] = shownPatch(); // with any tweaks made since
+    visited[cursor] = shownSound(); // with any tweaks made since
     cursor = (size_t) target;
-    apply (visited[cursor], true);
+    switchTo (visited[cursor]);
 }
 
-void Processor::recall (const Patch& patch)
+void Processor::switchTo (const Sound& sound)
 {
-    visited[cursor] = shownPatch();
-    remember (patch);
-    apply (patch, true);
+    // The patch goes first: if it waits to land, the old NOTES play until it does.
+    if (sound.patch != shownPatch())
+        apply (sound.patch, true);
+    else if (overlayIsShown)
+        apply (sound.patch, false); // only NOTES differ, so the motion goes on
+    setNotes (sound.notes);
+}
+
+void Processor::recall (const Sound& sound)
+{
+    visited[cursor] = shownSound();
+    const Sound whole { sound.patch, sound.hasNotes ? sound.notes : shownNotes() };
+    remember (whole);
+    switchTo (whole);
 }
 
 //== Random
@@ -120,10 +156,12 @@ void Processor::setLocked (Section s, bool on)
     projectChanged();
 }
 
-bool Processor::canRoll() const
+bool Processor::canRoll() const { return lockBits.load() != (1 << numSections) - 1; }
+
+bool Processor::canRollOwn (Section section) const
 {
     const auto l = locks();
-    return ! (l[Section::Motion] && l[Section::Wires] && l[Section::Pitch]);
+    return ! l[section] || (section == Section::Pitch && ! (l[Section::Scale] && l[Section::Root]));
 }
 
 Density Processor::density() const { return { fewestNotes.load(), mostNotes.load() }; }
@@ -143,43 +181,24 @@ void Processor::setLanding (Landing l)
 
 void Processor::roll()
 {
-    if (canRoll())
-        recall (makeRoll (dice.nextInt (numRolls), shownPatch(), locks(), density()));
+    if (! canRoll())
+        return;
+    const auto number = dice.nextInt (numRolls);
+    recall ({ makeRoll (number, shownPatch(), locks(), density()), locks()[Section::Notes] ? shownNotes() : rollNotes (number) });
 }
 
 void Processor::rollOwn (Section section)
 {
-    if (locks()[section])
+    if (! canRollOwn (section))
         return;
     const auto number = dice.nextInt (numRolls);
     if (section == Section::Notes)
-        rollNotes (number);
+        recall ({ shownPatch(), rollNotes (number) });
     else
-        recall (rollSection (number, shownPatch(), section, density()));
+        recall ({ rollSection (number, shownPatch(), section, locks(), density()), shownNotes() });
 }
 
-// NOTES are host parameters, so the host's undo covers them, not Back.
-void Processor::rollNotes (int number)
-{
-    Rng r (hashOf ((uint64_t) number, 2, 0x9179));
-    const auto set = [this] (const char* parameter, float value)
-    {
-        auto* p = state.getParameter (parameter);
-        p->beginChangeGesture();
-        p->setValueNotifyingHost (p->convertTo0to1 (value));
-        p->endChangeGesture();
-    };
-    const int grids[] { 3, 3, 4, 5, 5, 5, 5, 6, 7, 7 }; // mostly eighths and sixteenths
-    set (id::quantize, (float) grids[r.range (0, 9)]);
-    set (id::strength, r.range (0, 2) == 0 ? 0.5f + 0.5f * r.uniform() : 1.0f);
-    set (id::length, (float) r.range (1, 8));
-    set (id::motion, r.range (0, 1) == 0 ? r.uniform() : 0.0f);
-    const auto low = r.range (15, 75);
-    set (id::velocityMin, (float) low);
-    set (id::velocityMax, (float) r.range (juce::jmin (120, low + 25), 127));
-}
-
-void Processor::reset() { recall (startingPatch()); }
+void Processor::reset() { recall ({ startingPatch(), {} }); }
 
 //== History
 
@@ -258,15 +277,22 @@ bool Processor::isBusesLayoutSupported (const BusesLayout& buses) const
 }
 
 // Swaps the sound the engine plays.
-void Processor::land (const Patch& patch, bool isOverlay)
+void Processor::play (const Patch& patch, bool isOverlay)
 {
     if (isOverlay)
         overlay = patch;
     else
         held = patch;
     overlayOn = isOverlay;
-    arrives = false;
     engine.newPatch();
+}
+
+// The waiting sound takes over.
+void Processor::land()
+{
+    arrives = false;
+    notesOver = arrivingIsOverlay ? notesArriving : NotesOver {};
+    play (arriving, arrivingIsOverlay);
 }
 
 void Processor::takeIncoming()
@@ -289,6 +315,7 @@ void Processor::takeIncoming()
     else
     {
         held = incoming.patch;
+        notesOver = {};
         overlayOn = false; // an automated roll, if one was playing, was kept and edited
     }
     overlayDirty = false;
@@ -303,6 +330,9 @@ void Processor::rollFromSong (const Song& song)
     const auto slot = song.playing ? (uint64_t) std::llround (song.ppq * 4.0) : ++idleRolls;
     const auto number = (int) (hashOf (slot, song.playing ? 21 : 22, 0) % (uint64_t) numRolls);
     arriving = makeRoll (number, held, locks(), density());
+    notesArriving = {};
+    if (! locks()[Section::Notes])
+        notesArriving = { true, rollNotes (number), readNotes(), {} };
     arrivingIsOverlay = true;
     arrives = overlayDirty = true;
 }
@@ -312,7 +342,10 @@ void Processor::dropOverlay()
     if (arrives && arrivingIsOverlay)
         arrives = false;
     if (overlayOn)
-        land (held, false);
+    {
+        notesOver = {};
+        play (held, false);
+    }
     if (overlayIsShown.exchange (false) || overlayDirty)
         overlayDirty = false;
 }
@@ -330,18 +363,43 @@ int Processor::samplesToLanding (const Song& song, double from, int numSamples) 
     return samples >= numSamples ? numSamples : juce::jmax (0, (int) samples);
 }
 
-Settings Processor::readSettings() const
+NoteControls Processor::readNotes() const
 {
+    NoteControls n;
+    for (size_t i = 0; i < n.value.size(); ++i)
+        n.value[i] = noteParameters[i]->load();
+    return n;
+}
+
+NoteControls Processor::playingNotes()
+{
+    if (arrives && ! arrivingIsOverlay)
+        return lastNotes;
+    auto now = readNotes();
+    if (notesOver.on)
+        for (size_t i = 0; i < now.value.size(); ++i)
+        {
+            notesOver.taken[i] = notesOver.taken[i] || now.value[i] != notesOver.from.value[i];
+            if (! notesOver.taken[i])
+                now.value[i] = notesOver.rolled.value[i];
+        }
+    return lastNotes = now;
+}
+
+Settings Processor::readSettings (const NoteControls& n) const
+{
+    const auto choice = [&n] (NoteControl c, const auto& beats) { return beats[(size_t) juce::jlimit (0, (int) beats.size() - 1, juce::roundToInt (n[c]))]; };
     Settings s;
     s.run = runs->load() > 0.5f;
+    s.free = free->load() > 0.5f;
     s.transpose = juce::roundToInt (transpose->load());
     s.speed = std::exp2 ((double) speed->load());
-    s.grid = gridBeats[(size_t) juce::jlimit (0, (int) gridBeats.size() - 1, juce::roundToInt (quantize->load()))];
-    s.strength = strength->load();
-    s.length = lengthBeats[(size_t) juce::jlimit (0, (int) lengthBeats.size() - 1, juce::roundToInt (length->load()))];
-    s.motion = motion->load();
-    s.velocityMin = juce::roundToInt (velocityMin->load());
-    s.velocityMax = juce::roundToInt (velocityMax->load());
+    s.grid = choice (NoteControl::Quantize, gridBeats);
+    s.strength = n[NoteControl::Strength];
+    s.length = choice (NoteControl::Length, lengthBeats);
+    s.motion = n[NoteControl::Motion];
+    s.velocityMin = juce::roundToInt (n[NoteControl::VelocityMin]);
+    s.velocityMax = juce::roundToInt (n[NoteControl::VelocityMax]);
     return s;
 }
 
@@ -420,6 +478,9 @@ void Processor::publish()
     shown.transposedTo = engine.transposedTo();
     waitingToLand = arrives;
     clockShown = clock;
+    const auto& showing = arrives && arrivingIsOverlay && notesArriving.on ? notesArriving.rolled : lastNotes;
+    for (size_t i = 0; i < showing.value.size(); ++i)
+        overlayNotesShown[i] = showing.value[i];
     if (overlayDirty)
     {
         const juce::SpinLock::ScopedTryLockType lock (overlayLock);
@@ -469,7 +530,6 @@ void Processor::processBlock (juce::AudioBuffer<float>& audio, juce::MidiBuffer&
             notesIn[(size_t) numIn++] = { event.samplePosition, event.getMessage().getNoteNumber() };
 
     const auto song = readSong();
-    const auto settings = readSettings();
     const auto numSamples = audio.getNumSamples();
     bpmShown = song.bpm;
     takeIncoming();
@@ -488,13 +548,14 @@ void Processor::processBlock (juce::AudioBuffer<float>& audio, juce::MidiBuffer&
     if (arrives)
         if (const auto at = samplesToLanding (song, song.playing ? song.ppq : engine.beat(), numSamples); at < numSamples)
         {
-            run (song, settings, 0, at, numIn, out);
-            land (arriving, arrivingIsOverlay);
+            if (at > 0)
+                run (song, readSettings (playingNotes()), 0, at, numIn, out);
+            land();
             if (playing().number >= 0)
                 log ({ HistoryItem::Kind::Roll, 0, 0, 0, playing().number, clock, 0.0f });
             done = at;
         }
-    run (song, settings, done, numSamples - done, numIn, out);
+    run (song, readSettings (playingNotes()), done, numSamples - done, numIn, out);
     midi.swapWith (out); // what came in goes no further
     publish();
 }
@@ -506,7 +567,8 @@ void Processor::processBlockBypassed (juce::AudioBuffer<float>& audio, juce::Mid
     midi.clear();
     takeIncoming();
     if (arrives)
-        land (arriving, arrivingIsOverlay);
+        land();
+    playingNotes();
     engine.silence();
     send (midi, 0);
     logEnds();
@@ -523,7 +585,9 @@ void Processor::getStateInformation (juce::MemoryBlock& destination)
     juce::XmlElement xml ("RtFd17Project");
     xml.addChildElement (state.copyState().createXml().release());
     xml.addChildElement (toXml (editedPatch()).release());
-    xml.setAttribute ("locks", lockBits.load());
+    xml.setAttribute ("locks", lockBits.load() & ~keyLocks);
+    xml.setAttribute ("scaleLocked", locks()[Section::Scale]);
+    xml.setAttribute ("rootLocked", locks()[Section::Root]);
     xml.setAttribute ("least", fewestNotes.load());
     xml.setAttribute ("most", mostNotes.load());
     xml.setAttribute ("landing", landingWhen.load());
@@ -550,7 +614,9 @@ void Processor::setStateInformation (const void* data, int size)
         state.replaceState (juce::ValueTree::fromXml (*saved));
     if (const auto* patch = xml->getChildByName ("Patch"))
         apply (patchFromXml (*patch), true);
-    lockBits = xml->getIntAttribute ("locks") & ((1 << numSections) - 1);
+    lockBits = (xml->getIntAttribute ("locks") & ((1 << numDice) - 1))
+             | (xml->getBoolAttribute ("scaleLocked", true) ? 1 << (int) Section::Scale : 0) // before these locks, Random left both alone
+             | (xml->getBoolAttribute ("rootLocked", true) ? 1 << (int) Section::Root : 0);
     setDensity ({ xml->getIntAttribute ("least", Density {}.least), xml->getIntAttribute ("most", Density {}.most) });
     landingWhen = juce::jlimit (0, 2, xml->getIntAttribute ("landing"));
     {
@@ -571,7 +637,7 @@ void Processor::setStateInformation (const void* data, int size)
     {
         if (weak == nullptr)
             return;
-        weak->visited = { weak->editedPatch() };
+        weak->visited = { Sound { weak->editedPatch(), weak->readNotes() } };
         weak->cursor = 0;
     });
 }

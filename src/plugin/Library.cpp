@@ -29,7 +29,7 @@ void Library::save (const juce::String& name, const juce::XmlElement& xml) const
     cachedAt = {}; // file times are too coarse to spot our own quick edits
 }
 
-const std::vector<Patch>& Library::favourites() const
+const std::vector<Sound>& Library::favourites() const
 {
     const auto changed = folder.getChildFile (favouritesFile).getLastModificationTime();
     if (changed != cachedAt)
@@ -38,28 +38,28 @@ const std::vector<Patch>& Library::favourites() const
         cached.clear();
         const auto file = load (favouritesFile);
         for (const auto* xml : file->getChildWithTagNameIterator ("Patch"))
-            cached.push_back (patchFromXml (*xml));
+            cached.push_back (soundFromXml (*xml));
     }
     return cached;
 }
 
-bool Library::isFavourite (const Patch& patch) const
+bool Library::isFavourite (const Sound& sound) const
 {
     const auto& all = favourites();
-    return std::find (all.begin(), all.end(), patch) != all.end();
+    return std::find (all.begin(), all.end(), sound) != all.end();
 }
 
-void Library::toggleFavourite (const Patch& patch)
+void Library::toggleFavourite (const Sound& sound)
 {
     const auto file = load (favouritesFile);
     for (auto* xml : file->getChildWithTagNameIterator ("Patch"))
-        if (patchFromXml (*xml) == patch)
+        if (soundFromXml (*xml) == sound)
         {
             file->removeChildElement (xml, true);
             save (favouritesFile, *file);
             return;
         }
-    file->addChildElement (toXml (patch).release());
+    file->addChildElement (toXml (sound).release());
     save (favouritesFile, *file);
 }
 

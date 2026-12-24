@@ -247,7 +247,15 @@ void Engine::tick (int64_t index, double start, double beatsPerSample, const Tra
             if (wire.part != Part::Melody)
             {
                 plucks[(size_t) wire.part] = { true, n, velocity, wire.pitch, wire.stretch, left };
-                show ({ n, w, (float) hit.where, hit.forward, false, (float) (left - when), (float) (strikeBeats (patch.harmony, wire.part) * strikeHold (patch.harmony, wire.part, wire.stretch)) });
+                Waiting likely;
+                likely.node = n;
+                likely.step = node.step;
+                likely.wirePitch = wire.pitch;
+                likely.part = Part::Bass;
+                likely.beat = when;
+                likely.chord = patch.has (Part::Chord) ? struckChord : degreeOfStep (patch.scale, node.step);
+                show ({ n, w, (float) hit.where, hit.forward, false, (float) (left - when), (float) (strikeBeats (patch.harmony, wire.part) * strikeHold (patch.harmony, wire.part, wire.stretch)),
+                        velocity, wire.part == Part::Bass ? pitchOf (likely, settings, patch) : -1 });
                 continue;
             }
 
@@ -277,12 +285,13 @@ void Engine::tick (int64_t index, double start, double beatsPerSample, const Tra
             const auto byMotion = std::pow (std::clamp (usualSpeed / std::max (speed, 1.0e-6), 0.25, 4.0), (double) settings.motion);
             const auto rings = settings.length * std::exp2 ((double) wire.stretch) * byMotion;
             const auto beats = std::min (longestNote, std::max (0.0, left - sounds) + rings); // Quantize may start it after the node has gone
-            show ({ n, w, (float) hit.where, hit.forward, false, (float) (left - when), (float) rings });
             const auto follow = patch.isSolo (n) ? patch.harmony.follow : 0.0f; // a bunch is a chord already
             const auto follows = follow > 0.0f && Rng (hashOf ((uint64_t) (patch.number + 1), (uint64_t) (w * 16 + n), (uint64_t) (index + chanceShift) ^ 0xf0110)).uniform() < follow;
-            wait ({ std::max<int64_t> (0, sampleAt (sounds - start, beatsPerSample)), n, velocity, node.step, wire.pitch,
-                    std::max ((int64_t) std::llround (0.005 * sampleRate), (int64_t) std::llround (beats / beatsPerSample)),
-                    Part::Melody, follows, sounds });
+            const Waiting note { std::max<int64_t> (0, sampleAt (sounds - start, beatsPerSample)), n, velocity, node.step, wire.pitch,
+                                 std::max ((int64_t) std::llround (0.005 * sampleRate), (int64_t) std::llround (beats / beatsPerSample)),
+                                 Part::Melody, follows, sounds };
+            show ({ n, w, (float) hit.where, hit.forward, false, (float) (left - when), (float) rings, velocity, pitchOf (note, settings, patch) });
+            wait (note);
         }
     }
 }
@@ -317,10 +326,7 @@ void Engine::play (const Settings& settings, const Patch& patch, const NoteIn* n
 
         const auto& w = waiting[(size_t) next++];
         if (w.part == Part::Chord || (w.part == Part::Bass && ! patch.has (Part::Chord)))
-        {
             chordNow = w.chord;
-            chordNodeNow = w.node;
-        }
         auto pitch = pitchOf (w, settings, patch);
         if (pitch < 0)
             continue;

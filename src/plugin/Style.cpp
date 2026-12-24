@@ -8,21 +8,19 @@ namespace fd17
 Palette Palette::dark()
 {
     using C = juce::Colour;
-    return { C (0xff0c0c12), C (0xff14141c), C (0xff08080c), C (0xff2a2a36), C (0xff454556), C (0xfff0ece4),
-             C (0xffa3a2b3), C (0xff85849a), C (0xffff3b2f), C (0xff2fd2c4), C (0xff0c0c12),
-             { C (0xffc7592d), C (0xff1e97f9), C (0xfff4d237), C (0xffd4a4fd),
-               C (0xff7ddc5a), C (0xffd73d80), C (0xff91d7e7), C (0xffc19873),
-               C (0xff5567ff), C (0xffeff6ac), C (0xffd341d1), C (0xfff8e2ed) } };
+    return { C (0xff111412), C (0xff191d1a), C (0xff0c0e0d), C (0xff262b27), C (0xff4c544e), C (0xff8a928b), C (0xffeceee9),
+             C (0xffa0a7a0), C (0xffff3b2f), C (0xff0c0e0d),
+             { C (0xffedbba0), C (0xff74a6c3), C (0xffd5c895), C (0xffab93bf), C (0xffacd4ad), C (0xffc18da0),
+               C (0xff92d5dc), C (0xffba9770), C (0xffbac5f4), C (0xff99a575), C (0xffe1b8dd), C (0xffc58e8d) } };
 }
 
 Palette Palette::light()
 {
     using C = juce::Colour;
-    return { C (0xffebe8e0), C (0xfff5f3ee), C (0xffdedad0), C (0xffcdc8bc), C (0xffa39d90), C (0xff0c0c12),
-             C (0xff4c4b5a), C (0xff5e5c6a), C (0xffef3326), C (0xff0a6f67), C (0xffebe8e0),
-             { C (0xffcd4823), C (0xff2671b1), C (0xff5e3708), C (0xff7d42c9),
-               C (0xff20471f), C (0xffb62d67), C (0xff1b8295), C (0xff8f714d),
-               C (0xff283585), C (0xff5c6402), C (0xff79217b), C (0xff734063) } };
+    return { C (0xffe7e9e3), C (0xfff1f2ee), C (0xffdee1da), C (0xffc8ccc4), C (0xff8c938b), C (0xff646b64), C (0xff111412),
+             C (0xff4a514b), C (0xffe0301f), C (0xffe7e9e3),
+             { C (0xff86563b), C (0xff134e6a), C (0xff71632d), C (0xff543c66), C (0xff476f48), C (0xff67354a),
+               C (0xff206f78), C (0xff614013), C (0xff57608e), C (0xff434d1a), C (0xff7c5378), C (0xff6a3637) } };
 }
 
 juce::Font font (Face face, float height, float spacing)
@@ -90,14 +88,6 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> area, juce::
             g.fillRect (box (0.08f, 0.0f, 0.2f, 0.92f));
             g.drawRect (box (0.38f, 0.66f, 0.62f, 0.26f), line * 0.7f);
             break;
-        case Icon::Up:
-        case Icon::Down:
-        {
-            const auto tip = icon == Icon::Up ? 0.25f : 0.75f, foot = 1.0f - tip;
-            p.addTriangle (at (0.1f, foot), at (0.9f, foot), at (0.5f, tip));
-            g.fillPath (p);
-            break;
-        }
         case Icon::Gear:
         {
             // A ring with eight square teeth.
@@ -179,18 +169,64 @@ const Palette& paletteOf (const juce::Component& component)
     return fallback;
 }
 
-void drawRail (juce::Graphics& g, const Palette& p, juce::Rectangle<int> r, const juce::String& name)
+void Strokes::line (juce::Point<float> a, juce::Point<float> b, float thickness) { lines.push_back ({ { a, b }, thickness }); }
+
+void Strokes::dashed (juce::Point<float> a, juce::Point<float> b, float thickness, float solid, float every)
 {
-    g.setColour (p.raised);
-    g.fillRect (r);
-    g.setColour (p.lineStrong);
-    g.fillRect (r.getX(), r.getY(), r.getWidth(), 1);
+    if (solid >= every)
+        return line (a, b, thickness);
+    const auto length = a.getDistanceFrom (b);
+    const auto along = (b - a) / juce::jmax (0.001f, length);
+    for (auto u = 0.0f; u < length && solid > 0.0f; u += every)
+        line (a + along * u, a + along * juce::jmin (length, u + solid), thickness);
+}
+
+void Strokes::corners (juce::Rectangle<float> r, float size, float thickness)
+{
+    const auto h = thickness * 0.5f;
+    r = r.reduced (h);
+    for (const auto right : { false, true })
+        for (const auto low : { false, true })
+        {
+            const juce::Point<float> at { right ? r.getRight() : r.getX(), low ? r.getBottom() : r.getY() };
+            const auto in = right ? -1.0f : 1.0f, down = low ? -1.0f : 1.0f;
+            line (at - juce::Point<float> (in * h, 0.0f), at + juce::Point<float> (in * size, 0.0f), thickness);
+            line (at, at + juce::Point<float> (0.0f, down * size), thickness);
+        }
+}
+
+void Strokes::draw (juce::Graphics& g, juce::Colour colour) const
+{
+    g.setColour (colour);
+    for (const auto& [line, thickness] : lines)
+        g.drawLine (line, thickness);
+}
+
+void drawCorners (juce::Graphics& g, juce::Rectangle<int> r, juce::Colour colour, float size)
+{
+    Strokes s;
+    s.corners (r.toFloat(), size, 1.0f);
+    s.draw (g, colour);
+}
+
+void drawSmall (juce::Graphics& g, const juce::String& text, juce::Rectangle<float> area, juce::Colour colour, juce::Justification where, float size)
+{
+    g.setColour (colour);
+    g.setFont (font (Face::Mono, size));
+    g.drawText (text, area, where, false);
+}
+
+void drawShelf (juce::Graphics& g, const Palette& p, juce::Rectangle<int> r, const juce::String& name)
+{
+    g.setColour (p.line);
+    g.drawRect (r);
+    drawCorners (g, r, p.mid);
     const juce::Graphics::ScopedSaveState saved (g);
     g.addTransform (juce::AffineTransform::rotation (-juce::MathConstants<float>::halfPi)
                         .translated ((float) r.getX(), (float) r.getBottom()));
     g.setColour (p.dim);
     g.setFont (labelFont());
-    g.drawText (name, 0, 0, r.getHeight(), railLabelWidth, juce::Justification::centred, false);
+    g.drawText (name, 0, 0, r.getHeight(), shelfLabelWidth, juce::Justification::centred, false);
 }
 
 } // namespace fd17

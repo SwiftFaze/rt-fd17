@@ -111,14 +111,16 @@ void keepWire (Wire& w, const Patch& base, int index, const RollSettings& settin
     keep (Item::WireDirection, &Wire::direction);
 }
 
-// A rail anywhere, upright or level, clear of those that lie the same way if there's room.
+// A rail anywhere, clear of those that lie the same way if there's room. It mostly lies like
+// the first: rails that all cross each other are hard to read and to move.
 Wire anyRail (const Patch& p, Rng& r, float width, float furthest)
 {
     Wire w;
     w.width = width;
+    const auto upright = p.wireCount == 0 ? oneIn (r, 2) : p.wires[0].isUpright() != (r.uniform() < 0.22f);
     for (int tries = 0; tries < 8; ++tries)
     {
-        placeRail (w, oneIn (r, 2), r.bipolar() * furthest);
+        placeRail (w, upright, r.bipolar() * furthest);
         if (std::none_of (p.wires.begin(), p.wires.begin() + p.wireCount, [&w] (const Wire& o)
             {
                 return o.isRail() && o.isUpright() == w.isUpright() && std::abs (o.middle() - w.middle()) < o.half() + w.half() + 0.08f;

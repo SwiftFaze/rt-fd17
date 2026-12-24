@@ -240,16 +240,35 @@ juce::File Processor::writeClip (Span span) const
     if (notes.empty())
         return {};
     constexpr double ticks = 960.0;
-    juce::MidiMessageSequence track;
-    for (const auto& n : notes)
+    const auto last = std::round (span.length() * ticks);
+    // A note ends by the time its pitch is struck again, as its note-off would stop the new one,
+    // and by the end of the clip. One with less than a tick until then is left out.
+    std::vector<double> ends (notes.size());
+    std::vector<bool> tooShort (notes.size());
+    std::array<double, 128> struckAgain;
+    struckAgain.fill (last);
+    for (auto i = notes.size(); i-- > 0;)
     {
-        const auto start = std::round (n.start * ticks), end = std::round ((n.start + n.length) * ticks);
+        const auto& n = notes[i];
+        const auto start = std::round (n.start * ticks);
+        auto& again = struckAgain[(size_t) n.pitch];
+        ends[i] = juce::jmin (std::round ((n.start + n.length) * ticks), again);
+        tooShort[i] = again <= start;
+        again = start;
+    }
+    juce::MidiMessageSequence track;
+    for (size_t i = 0; i < notes.size(); ++i)
+    {
+        const auto& n = notes[i];
+        const auto start = std::round (n.start * ticks);
+        if (tooShort[i])
+            continue;
         track.addEvent (juce::MidiMessage::noteOn (1, n.pitch, (juce::uint8) n.velocity), start);
-        track.addEvent (juce::MidiMessage::noteOff (1, n.pitch), juce::jmax (start + 1.0, end));
+        track.addEvent (juce::MidiMessage::noteOff (1, n.pitch), juce::jmax (start + 1.0, ends[i]));
     }
     track.updateMatchedPairs();
     track.sort();
-    track.addEvent (juce::MidiMessage::endOfTrack(), std::round (span.length() * ticks)); // the clip is as long as the selection
+    track.addEvent (juce::MidiMessage::endOfTrack(), last); // the clip is as long as the selection
 
     juce::MidiFile midi;
     midi.setTicksPerQuarterNote ((int) ticks);
@@ -497,9 +516,8 @@ void Processor::publish()
         shown.y[(size_t) n] = (float) p.y;
     }
     shown.active = engine.isActive();
-    shown.chord = chordIndexAt (playing().harmony, engine.beat());
+    shown.beat = engine.beat();
     shown.degree = engine.chord (playing());
-    shown.chordNode = engine.chordNode();
     shown.transposedTo = engine.transposedTo();
     waitingToLand = arrives;
     clockShown = clock;

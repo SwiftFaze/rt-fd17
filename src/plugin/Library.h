@@ -7,7 +7,7 @@
 namespace fd17
 {
 
-// What outlives a project: favourites, the theme and how Random was last set. Every copy of the plugin shares it, so
+// What outlives a project: favourites, the theme, the field's opacity and how Random was last set. Every copy of the plugin shares it, so
 // it's read from disk each time.
 class Library
 {
@@ -21,8 +21,8 @@ public:
 
     bool lightTheme() const;
     void setLightTheme (bool);
-    bool chordsOpen() const; // the CHORDS shelf, or folded to a line
-    void setChordsOpen (bool);
+    float railOpacity() const; // how strong the field's box and rails are drawn, 0 to 1
+    void setRailOpacity (float);
     RollSettings rollSettings() const; // for a new copy of the plugin
     void setRollSettings (const RollSettings&);
 

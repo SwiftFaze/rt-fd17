@@ -177,7 +177,7 @@ TEST (noTemplates, "node pitches and rails follow no pattern")
     std::set<std::array<int, 5>> shapes; // the first six pitches, as steps from one to the next
     std::map<int, int> steps;            // each pitch
     std::array<int, 8> places {};        // where rails are, in eighths of the field
-    int evenRuns = 0, rails = 0, upright = 0, lines = 0, wide = 0, rolls = 0;
+    int evenRuns = 0, rails = 0, across = 0, upright = 0, lines = 0, wide = 0, rolls = 0;
     RollSettings apart;
     apart.bunches = Often::Never;
     apart.octaves = { -1, 2 };
@@ -196,6 +196,7 @@ TEST (noTemplates, "node pitches and rails follow no pattern")
             {
                 ++rails;
                 upright += w.isUpright() ? 1 : 0;
+                across += w.isUpright() != p.wires[0].isUpright() ? 1 : 0;
                 lines += w.width == 0.0f ? 1 : 0;
                 wide += w.width > 0.3f ? 1 : 0;
                 ++places[(size_t) std::clamp ((int) ((w.middle() + 1.0f) * 4.0f), 0, 7)];
@@ -209,6 +210,7 @@ TEST (noTemplates, "node pitches and rails follow no pattern")
         CHECK (std::abs ((double) count * range / (rolls * maxNodes) - 1.0) < 0.15);
     if (printStats)
         std::printf ("      of %d rails %d%% are upright, %d%% lines and %d%% wide\n", rails, 100 * upright / rails, 100 * lines / rails, 100 * wide / rails);
+    CHECK (across > rails / 12 && across < rails / 4); // a roll leans one way, but not all of it
     CHECK (std::abs (upright * 2.0 / rails - 1.0) < 0.1 && lines > rails / 10 && wide > rails / 10);
     for (const auto count : places)
         CHECK (count > rails / 40);
@@ -534,5 +536,10 @@ TEST (cost, "rolling never allocates, and is quick enough for the audio thread")
 int main (int argc, char** argv)
 {
     printStats = argc > 1 && std::strcmp (argv[1], "stats") == 0;
+    const auto timed = registry().size() - 1; // the last measures time, so it runs with nothing beside it
+    if (argc > 1 && std::strcmp (argv[1], "timed") == 0)
+        return runTests (timed);
+    if (argc > 3 && std::strcmp (argv[1], "part") == 0) // part 0 4: the first quarter of the others
+        return runTests ((size_t) std::atoi (argv[2]), (size_t) std::max (1, std::atoi (argv[3])), timed);
     return runTests();
 }

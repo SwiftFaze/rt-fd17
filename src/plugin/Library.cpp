@@ -72,12 +72,12 @@ void Library::setLightTheme (bool light)
     save (settingsFile, *file);
 }
 
-bool Library::chordsOpen() const { return load (settingsFile)->getBoolAttribute ("chordsOpen"); }
+float Library::railOpacity() const { return juce::jlimit (0.0f, 1.0f, (float) load (settingsFile)->getDoubleAttribute ("railOpacity", 1.0)); }
 
-void Library::setChordsOpen (bool open)
+void Library::setRailOpacity (float opacity)
 {
     const auto file = load (settingsFile);
-    file->setAttribute ("chordsOpen", open);
+    file->setAttribute ("railOpacity", opacity);
     save (settingsFile, *file);
 }
 

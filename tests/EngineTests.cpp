@@ -3,6 +3,7 @@
 #include "Harness.h"
 #include "dsp/Engine.h"
 #include "dsp/Rng.h"
+#include "dsp/Camera.h"
 #include "dsp/WireEdit.h"
 
 #include <chrono>
@@ -997,15 +998,6 @@ Patch oldWires() // as projects from before rails have them
     return p;
 }
 
-TEST (grabs, "an end is picked before a body, and nothing further than the reach")
-{
-    const auto p = oldWires();
-    CHECK (grabAt (p, -0.55f, -0.94f, 300, 200, 9).part == WirePart::Soft);
-    CHECK (grabAt (p, 0.55f, 0.94f, 300, 200, 9).part == WirePart::Loud && grabAt (p, 0.55f, 0.94f, 300, 200, 9).wire == 1);
-    CHECK (grabAt (p, 0.57f, 0.1f, 300, 200, 9).part == WirePart::Body);
-    CHECK (grabAt (p, 0.0f, 0.0f, 300, 200, 9).wire == -1);
-}
-
 TEST (wireEdits, "wires stay in the field, keep their shape when moved, and never get too short")
 {
     Rng rng (3);
@@ -1026,17 +1018,27 @@ TEST (wireEdits, "wires stay in the field, keep their shape when moved, and neve
     }
 }
 
-TEST (railGrabs, "a picked rail has two handles, and the narrower of two rails is picked")
+TEST (camera, "a place seen on the front of the box is found again, and the box always fits")
 {
-    auto p = startingPatch(); // 0.24 wide at -0.55, 0.08 at 0.55
-    CHECK (grabAt (p, -0.45f, 0.5f, 300, 200, 9).wire == 0 && grabAt (p, -0.45f, 0.5f, 300, 200, 9).part == WirePart::Body);
-    CHECK (grabAt (p, -0.43f, -handlesAt, 300, 200, 9, 0).part == WirePart::HighEdge && grabAt (p, -0.67f, -handlesAt, 300, 200, 9, 0).part == WirePart::LowEdge);
-    CHECK (grabAt (p, -0.43f, -handlesAt, 300, 200, 9, 1).part == WirePart::Body && grabAt (p, 0.0f, 0.0f, 300, 200, 9).wire == -1);
-    setWidth (p.wires[0], 0.8f);
-    placeRail (p.wires[1], true, -0.5f);
-    CHECK (grabAt (p, -0.5f, 0.5f, 300, 200, 9).wire == 1 && grabAt (p, -0.3f, 0.5f, 300, 200, 9).wire == 0);
-    setWidth (p.wires[1], 0.0f);
-    CHECK (grabAt (p, -0.5f + 10.0f / 300.0f, -handlesAt, 300, 200, 9, 1).part == WirePart::HighEdge);
+    Rng rng (5);
+    Camera camera;
+    for (int i = 0; i < 20000; ++i)
+    {
+        const auto wide = 400.0f + 900.0f * rng.uniform(), high = 400.0f + 500.0f * rng.uniform();
+        camera.aim ({ rng.bipolar() * Camera::mostYaw, rng.bipolar() * Camera::mostPitch, rng.uniform() });
+        camera.fit (0.0f, wide, high);
+        const Place p { rng.bipolar() * Camera::halfWide, rng.bipolar() * Camera::halfHigh, -Camera::halfDeep };
+        const auto s = camera.see (p);
+        const auto q = camera.onFront (s);
+        const auto again = camera.see (q);
+        CHECK (std::hypot (s.x - again.x, s.y - again.y) < 0.1f);
+        CHECK (std::hypot (p.x - q.x, p.y - q.y) < 0.5f || std::abs (camera.aimed().yaw) > 1.0f || std::abs (camera.aimed().pitch) > 1.0f); // unless it's nearly edge on
+        CHECK (s.x > 0.0f && s.x < wide && s.y > 0.0f && s.y < high);
+    }
+    camera.aim (Camera::Angle::front());
+    camera.fit (0.0f, 900.0f, 600.0f);
+    const auto low = camera.see ({ 0.0f, 0.0f, Camera::halfDeep }), high = camera.see ({ 0.0f, 0.0f, -Camera::halfDeep });
+    CHECK (std::abs (low.x - high.x) < 1.0e-3f && std::abs (low.y - high.y) < 1.0e-3f); // depth doesn't show
 }
 
 TEST (railEdits, "rails stay rails and inside the field, however they're moved, widened and turned")

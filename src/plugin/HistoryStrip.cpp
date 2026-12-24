@@ -62,7 +62,7 @@ void HistoryStrip::paint (juce::Graphics& g)
     {
         if (h.isEmpty())
         {
-            g.setColour (p.faint);
+            g.setColour (p.mid);
             g.setFont (labelFont());
             g.drawText ("NO NOTES", getLocalBounds(), juce::Justification::centred, false);
             return 0;
@@ -120,13 +120,14 @@ void HistoryStrip::paint (juce::Graphics& g)
     if (hasSelection())
     {
         const auto area = juce::Rectangle<float>::leftTopRightBottom (xOf (selection.start), 0.0f, xOf (selection.end), high);
-        g.setColour (p.cyan.withAlpha (0.16f));
+        g.setColour (p.text.withAlpha (0.14f));
         g.fillRect (area);
-        g.setColour (p.cyan);
+        g.setColour (p.text);
         g.drawRect (area, 1.5f);
     }
     g.setColour (p.line);
     g.drawRect (getLocalBounds());
+    drawCorners (g, getLocalBounds(), p.mid);
 }
 
 void HistoryStrip::mouseMove (const juce::MouseEvent& e)
@@ -224,13 +225,14 @@ void DragTile::paint (juce::Graphics& g)
     const auto over = isMouseOverOrDragging();
     if (over)
         g.fillAll (p.text);
-    g.setColour (over ? p.text : p.lineStrong);
+    g.setColour (over ? p.text : p.line);
     g.drawRect (getLocalBounds());
+    drawCorners (g, getLocalBounds(), over ? p.text : p.mid);
     g.setFont (labelFont());
     auto area = getLocalBounds().withSizeKeepingCentre (getWidth(), 40);
-    g.setColour (over ? p.ground : p.text);
+    g.setColour (over ? p.on : p.text);
     g.drawText ("DRAG MIDI", area.removeFromTop (20), juce::Justification::centred, false);
-    g.setColour (over ? p.ground : p.dim);
+    g.setColour (over ? p.on : p.dim);
     g.drawText (text, area, juce::Justification::centred, false);
 }
 

@@ -54,9 +54,9 @@ juce::String freqText (const AxisLfo& lfo)
     return beats == 1.0 ? juce::String ("1 beat") : juce::String (beats) + " beats";
 }
 
-juce::String phaseText (float v) { return juce::String (juce::roundToInt (phaseCycles (v) * 360.0)) + " deg"; }
-juce::String variationText (float v) { return juce::String (variationRatio (v) * 100.0, 1) + " %"; }
-juce::String percentText (float v) { return juce::String (juce::roundToInt (v * 100.0f)) + " %"; }
+juce::String phaseText (float v) { return juce::String (juce::roundToInt (phaseCycles (v) * 360.0)) + juce::String::charToString (0xb0); }
+juce::String variationText (float v) { return juce::String (variationRatio (v) * 100.0, 1) + "%"; }
+juce::String percentText (float v) { return juce::String (juce::roundToInt (v * 100.0f)) + "%"; }
 juce::String semitoneText (int v) { return (v > 0 ? "+" : "") + juce::String (v) + " st"; }
 juce::String stretchText (float v)
 {
@@ -64,7 +64,7 @@ juce::String stretchText (float v)
     return "x" + juce::String (times, times < 1.0f ? 2 : 1);
 }
 
-juce::String widthText (float v) { return v <= 0.0f ? juce::String ("Line") : juce::String (juce::roundToInt (v * 50.0f)) + " %"; }
+juce::String widthText (float v) { return v <= 0.0f ? juce::String ("Line") : juce::String (juce::roundToInt (v * 50.0f)) + "%"; }
 
 juce::String railName (const Wire& w, bool brief)
 {

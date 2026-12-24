@@ -35,6 +35,7 @@ struct Hit // for the window
     bool forward = false;               // the side it came from
     bool missed = false;                // Chance said no
     float inside = 0.0f, rings = 0.0f; // beats it stays in the rail, and rings after that
+    int velocity = 0, pitch = -1;       // the note, when it's known already: a chord isn't until it's struck
 };
 
 inline constexpr int ticksPerBeat = 192;
@@ -67,7 +68,6 @@ public:
     double beat() const { return position; }  // where the next block should start
     bool isActive() const { return active; }  // notes can come
     int chord (const Patch& p) const { return p.harmony.fromNodes ? chordNow : degreeOf (p.scale, p.harmony, chordIndexAt (p.harmony, position)); } // or noChord
-    int chordNode() const { return chordNodeNow; } // that chose it
     int transposedTo() const { return latch; } // the last note received, or -1
     Point nodeAt (const Patch& p, int node) const { return motion.at (p, node, position); }
 
@@ -116,7 +116,7 @@ private:
     std::array<Plucked, numParts> plucks {};
     bool opening = false;
     int struckChord = noChord;                       // the last one a node chose, as far as the ticks have got
-    int chordNow = noChord, chordNodeNow = 0;        // and the one that sounds
+    int chordNow = noChord;                          // and the one that sounds
 
     std::array<Waiting, maxWaiting> waiting {}; // soonest first, at the same sample chords first and then the louder
     int numWaiting = 0;

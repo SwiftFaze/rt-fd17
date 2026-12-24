@@ -5,7 +5,7 @@ namespace fd17
 
 namespace
 {
-constexpr int rowHeight = 34, controlHeight = 24, iconSize = 20, gap = 8, labelWidth = 200, pad = 8, headerHeight = 26;
+constexpr int rowHeight = 33, controlHeight = 24, iconSize = 20, gap = 8, labelWidth = 200, pad = 8, headerHeight = 26;
 constexpr int changesLeft = 690, across = 4; // where the list of what Random changes starts
 const juce::StringArray often { "Never", "Sometimes", "Always" };
 
@@ -16,20 +16,21 @@ struct Shelf
     std::vector<const char*> rows;
     std::vector<std::pair<const char*, Item>> items;
 };
-const std::array<Shelf, 5> shelves { {
+const std::array<Shelf, 6> shelves { {
+    { "ROLL", Section::Motion, { "NOTES A BAR", "A ROLL LANDS" }, {} },
     { "MOTION", Section::Motion, { "NODES", "NODES IN BUNCHES", "WAVES", "SURGE AND SWELL", "SPIN" },
       { { "Wave", Item::Wave }, { "Freq", Item::Freq }, { "Phase", Item::Phase }, { "Vary", Item::Vary }, { "Amp", Item::Amp }, { "Surge", Item::Surge }, { "Swell", Item::Swell },
         { "Spin", Item::Spin }, { "Nodes", Item::NodeCount }, { "Bunch", Item::Bunch }, { "Solo", Item::Solo }, { "Loose", Item::Loose } } },
     { "RAILS", Section::Wires, { "RAILS IN ALL", "MELODY RAIL WIDTH" },
-      { { "Number", Item::WireCount }, { "Place", Item::Place }, { "Part", Item::Parts }, { "Pitch", Item::WirePitch }, { "Chance", Item::Chance }, { "Length", Item::WireLength }, { "Direction", Item::WireDirection }, { "Width", Item::RailWidth } } },
-    { "PITCH", Section::Pitch, { "OCTAVES ROUND THE ROOT" }, { { "Pitches", Item::NodePitch }, { "Mutes", Item::Mutes } } },
+      { { "Number", Item::WireCount }, { "Place", Item::Place }, { "Part", Item::Parts }, { "Pitch", Item::WirePitch }, { "Chance", Item::Chance }, { "Ring", Item::WireLength }, { "Direction", Item::WireDirection }, { "Width", Item::RailWidth } } },
+    { "PITCH", Section::Pitch, { "OCTAVES ROUND ROOT" }, { { "Pitches", Item::NodePitch }, { "Mutes", Item::Mutes } } },
     { "NOTES", Section::Notes, { "" },
-      { { "Quantize", Item::Quantize }, { "Strength", Item::Strength }, { "Length", Item::Length }, { "Motion", Item::Motion }, { "Vel min", Item::VelocityMin }, { "Vel max", Item::VelocityMax } } },
+      { { "Grid", Item::Quantize }, { "Pull", Item::Strength }, { "Length", Item::Length }, { "By speed", Item::Motion }, { "Vel min", Item::VelocityMin }, { "Vel max", Item::VelocityMax } } },
     { "CHORDS", Section::Chords, { "CHORD RAIL", "BASS RAIL", "CHORDS COME FROM", "NOTES IN A CHORD", "A CHORD LASTS" },
-      { { "Source", Item::Source }, { "Steps", Item::Progression }, { "Chords", Item::ChordCount }, { "Lasts", Item::Lasts }, { "Notes", Item::Voices }, { "Spread", Item::Spread },
-        { "Strikes", Item::ChordStrikes }, { "Hold", Item::ChordHold }, { "Bass strikes", Item::BassStrikes }, { "Bass hold", Item::BassHold }, { "Lift", Item::Lift }, { "Follow", Item::Follow } } },
+      { { "Source", Item::Source }, { "Chords", Item::Progression }, { "Steps", Item::ChordCount }, { "Lasts", Item::Lasts }, { "Notes", Item::Voices }, { "Spread", Item::Spread },
+        { "Hits", Item::ChordStrikes }, { "Hold", Item::ChordHold }, { "Bass hits", Item::BassStrikes }, { "Bass hold", Item::BassHold }, { "Lift", Item::Lift }, { "Fit", Item::Follow } } },
 } };
-constexpr int notesShelf = 3;
+constexpr int rollShelf = 0, notesShelf = 4;
 
 // The shelves one under the other.
 juce::Rectangle<int> shelfArea (int index, int width)
@@ -42,7 +43,7 @@ juce::Rectangle<int> shelfArea (int index, int width)
 
 juce::Rectangle<int> rowArea (int shelf, int row, int width)
 {
-    return shelfArea (shelf, width).withTrimmedLeft (railLabelWidth + pad).withTrimmedRight (pad).withTrimmedTop (pad + row * rowHeight).withHeight (rowHeight);
+    return shelfArea (shelf, width).withTrimmedLeft (shelfLabelWidth + pad).withTrimmedRight (pad).withTrimmedTop (pad + row * rowHeight).withHeight (rowHeight);
 }
 }
 
@@ -111,16 +112,29 @@ void SettingsPage::Range::resized()
 //==============================================================================
 
 SettingsPage::SettingsPage (Processor& p)
-    : processor (p),
+    : processor (p), density ("Notes a bar", 1, highestDensity, 0, 1.6),
       nodes (1, maxNodes, 0, "Nodes"), wires (1, maxWires, 0, "Rails"),
       octaves (-octavesEitherWay, octavesEitherWay, 1, "Octaves"), voices (fewestVoices, mostVoices, 0, "Notes in a chord"),
       waves { OutlineButton ("Sine", "Random may use a sine"), OutlineButton ("Tri", "Random may use a triangle"), OutlineButton ("Rand", "Random may use a random path") },
       lasts { OutlineButton (chordLengthText (0), "Chords may last half a bar"), OutlineButton (chordLengthText (1), "Chords may last a bar"),
               OutlineButton (chordLengthText (2), "Chords may last two bars"), OutlineButton (chordLengthText (3), "Chords may last four bars") },
-      bend ({ "Less", "Normal", "More" }, "Surge and Swell"), spin (often, "Spin"), bunches (often, "Bunches"), railWidth ({ "Narrow", "Mixed", "Wide" }, "Rail width"),
-      chords (often, "Chords"), bass (often, "Bass"), source ({ "Nodes", "Either", "Steps" }, "Chords come from"), defaults ("Defaults", "Put Random back as it came")
+      landing ({ "Now", "Beat", "Bar" }, "When a roll lands"), bend ({ "Less", "Normal", "More" }, "Surge and Swell"), spin (often, "Spin"), bunches (often, "Bunches"), railWidth ({ "Narrow", "Mixed", "Wide" }, "Rail width"),
+      chords (often, "Chords"), bass (often, "Bass"), source ({ "Nodes", "Either", "Steps" }, "Chords come from"), theme ({ "Dark", "Light" }, "Theme"), defaults ("Defaults", "Put Random back as it came")
 {
     setWantsKeyboardFocus (true);
+    density.setTooltip ("Fewest and most notes Random makes");
+    density.onChange = [this]
+    {
+        processor.setDensity ({ juce::roundToInt (density.low()), juce::roundToInt (density.high()) });
+        repaint();
+    };
+    addAndMakeVisible (density);
+    landing.setTooltip ("When a roll takes over");
+    landing.onPick = [this] (int i) { processor.setLanding ((Landing) i); refresh(); };
+    addAndMakeVisible (landing);
+    theme.setTooltip ("Dark or light");
+    theme.onPick = [this] (int i) { if (onLight) onLight (i == 1); theme.setSelected (i); };
+    addAndMakeVisible (theme);
     nodes.setTooltip ("How many nodes Random uses");
     wires.setTooltip ("How many rails Random makes");
     octaves.setTooltip ("How far the node pitches reach");
@@ -224,6 +238,13 @@ void SettingsPage::refresh()
 {
     if (! isVisible())
         return;
+    if (const auto d = processor.density(); d.least != density.low() || d.most != density.high())
+    {
+        density.set (d.least, d.most);
+        repaint();
+    }
+    landing.setSelected ((int) processor.landing());
+    theme.setSelected (processor.library.lightTheme() ? 1 : 0);
     const auto locks = processor.locks();
     for (auto& c : changes)
     {
@@ -276,16 +297,19 @@ void SettingsPage::paint (juce::Graphics& g)
     g.fillAll (p.ground); // over the page under it
     g.setColour (p.text);
     g.setFont (labelFont());
-    const auto left = railLabelWidth + pad;
+    const auto left = shelfLabelWidth + pad;
     g.drawText ("HOW RANDOM WORKS", left, 0, 400, headerHeight, juce::Justification::centredLeft, false);
     g.drawText ("LIT: RANDOM CHANGES IT. CLICK TO SWITCH", changesLeft, 0, getWidth() - changesLeft, headerHeight, juce::Justification::centredLeft, false);
     g.setColour (p.dim);
     const auto last = shelfArea ((int) shelves.size() - 1, getWidth());
-    g.drawText ("RANDOM NEVER CHANGES: SYNC, TRANSPOSE, SPEED, FREE, RUN, FEWEST, MOST, NOW/BEAT/BAR", left, last.getBottom() + gap, getWidth() - 140, controlHeight, juce::Justification::centredLeft, false);
+    g.drawText ("RANDOM NEVER CHANGES SYNC, TRANSPOSE, SPEED, FREE OR RUN", left, last.getBottom() + gap, getWidth() - 320, controlHeight, juce::Justification::centredLeft, false);
+    g.setColour (p.text);
+    g.drawText (juce::String (juce::roundToInt (density.low())) + " TO " + juce::String (juce::roundToInt (density.high())),
+                density.getBounds().translated (density.getWidth() + gap, 0).withWidth (120), juce::Justification::centredLeft, false);
     for (int i = 0; i < (int) shelves.size(); ++i)
     {
         const auto& shelf = shelves[(size_t) i];
-        drawRail (g, p, shelfArea (i, getWidth()), shelf.name);
+        drawShelf (g, p, shelfArea (i, getWidth()), shelf.name);
         g.setColour (p.dim);
         g.setFont (labelFont());
         for (int row = 0; row < (int) shelf.rows.size(); ++row)
@@ -309,19 +333,21 @@ void SettingsPage::resized()
         }
     };
     constexpr int range = 4 * iconSize + 2 * 36 + 40, choice = 292;
-    nodes.setBounds (row (0, 0).withWidth (range));
-    bunches.setBounds (row (0, 1).withWidth (choice));
-    spread (waves, row (0, 2));
-    bend.setBounds (row (0, 3).withWidth (choice));
-    spin.setBounds (row (0, 4).withWidth (choice));
-    wires.setBounds (row (1, 0).withWidth (range));
-    railWidth.setBounds (row (1, 1).withWidth (choice));
-    octaves.setBounds (row (2, 0).withWidth (range));
-    chords.setBounds (row (4, 0).withWidth (choice));
-    bass.setBounds (row (4, 1).withWidth (choice));
-    voices.setBounds (row (4, 3).withWidth (range));
-    spread (lasts, row (4, 4));
-    source.setBounds (row (4, 2).withWidth (choice));
+    density.setBounds (row (rollShelf, 0).withWidth (choice));
+    landing.setBounds (row (rollShelf, 1).withWidth (choice));
+    nodes.setBounds (row (1, 0).withWidth (range));
+    bunches.setBounds (row (1, 1).withWidth (choice));
+    spread (waves, row (1, 2));
+    bend.setBounds (row (1, 3).withWidth (choice));
+    spin.setBounds (row (1, 4).withWidth (choice));
+    wires.setBounds (row (2, 0).withWidth (range));
+    railWidth.setBounds (row (2, 1).withWidth (choice));
+    octaves.setBounds (row (3, 0).withWidth (range));
+    chords.setBounds (row (5, 0).withWidth (choice));
+    bass.setBounds (row (5, 1).withWidth (choice));
+    voices.setBounds (row (5, 3).withWidth (range));
+    spread (lasts, row (5, 4));
+    source.setBounds (row (5, 2).withWidth (choice));
 
     // What Random changes, in columns that line up from shelf to shelf. NOTES has nothing
     // beside it, so there they start further left.
@@ -330,7 +356,7 @@ void SettingsPage::resized()
     {
         int n = i == notesShelf ? -2 : 0;
         for (auto& c : changes)
-            if (c->section == shelves[(size_t) i].section || (c->item < 0 && shelves[(size_t) i].section == Section::Pitch))
+            if (i != rollShelf && (c->section == shelves[(size_t) i].section || (c->item < 0 && shelves[(size_t) i].section == Section::Pitch)))
             {
                 const auto line = juce::jmax (0, n) / across, place = n < 0 ? n : n % across;
                 const auto r = rowArea (i, line, getWidth());
@@ -340,6 +366,7 @@ void SettingsPage::resized()
     }
     const auto last = shelfArea ((int) shelves.size() - 1, getWidth());
     defaults.setBounds (last.getRight() - 100, last.getBottom() + gap, 100, controlHeight);
+    theme.setBounds (last.getRight() - 268, last.getBottom() + gap, 160, controlHeight);
 }
 
 } // namespace fd17

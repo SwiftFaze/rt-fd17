@@ -20,6 +20,7 @@ set(FD17_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Panes.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Parameters.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Processor.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Settings.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Style.cpp)
 
 set(FD17_DEFINITIONS

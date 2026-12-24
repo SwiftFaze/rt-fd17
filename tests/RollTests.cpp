@@ -9,6 +9,8 @@
 
 #include <chrono>
 #include <cstring>
+#include <map>
+#include <set>
 
 using namespace fd17;
 
@@ -83,7 +85,8 @@ TEST (estimate, "the quick count agrees with what the engine plays")
         for (double beat = 0.0; beat < 32.0; beat += 4096.0 / 24000.0)
         {
             e.process ({ beat, 120.0, true }, s, p, nullptr, 0, 4096);
-            hits += e.numHits();
+            for (int h = 0; h < e.numHits(); ++h) // it counts the melody
+                hits += p.wires[(size_t) e.hits()[h].wire].part == Part::Melody ? 1 : 0;
         }
         const auto wanted = notesPerBar (p);
         ++all;
@@ -160,12 +163,321 @@ TEST (valid, "every roll is a sound the window could have made")
     }
 }
 
+RollSettings withBacking()
+{
+    RollSettings s;
+    s.chords = s.bass = Often::Always;
+    return s;
+}
+
+TEST (noTemplates, "node pitches and wires follow no pattern")
+{
+    const auto base = startingPatch();
+    const auto keyLocked = locked ({ Section::Scale, Section::Root });
+    std::set<std::array<int, 5>> shapes; // the first six pitches, as steps from one to the next
+    std::map<int, int> steps, turns;     // each pitch, and the angle of a wire in twelfths
+    std::array<int, 16> places {};       // where wires are, in a grid of four by four
+    int evenRuns = 0, wires = 0, rolls = 0;
+    RollSettings apart;
+    apart.bunches = Often::Never;
+    apart.octaves = { -1, 2 };
+    for (int n = 0; n < numRolls; n += 5, ++rolls)
+    {
+        const auto p = makeRoll (n, base, keyLocked, {}, apart);
+        std::array<int, 5> shape;
+        for (size_t i = 0; i < 5; ++i)
+            shape[i] = p.nodes[i + 1].step - p.nodes[i].step;
+        shapes.insert (shape);
+        evenRuns += shape[0] == shape[1] && shape[1] == shape[2] && shape[2] == shape[3] ? 1 : 0;
+        for (const auto& node : p.nodes)
+            ++steps[node.step];
+        for (int i = 0; i < p.wireCount; ++i)
+            if (const auto& w = p.wires[(size_t) i]; w.part == Part::Melody)
+            {
+                ++wires;
+                ++turns[std::clamp ((int) ((std::atan2 (w.loudY - w.softY, w.loudX - w.softX) / 6.2831853f + 0.5f) * 12.0f), 0, 11)];
+                const auto cell = [] (float v) { return std::clamp ((int) ((v + 1.0f) * 2.0f), 0, 3); };
+                ++places[(size_t) (cell ((w.softX + w.loudX) * 0.5f) * 4 + cell ((w.softY + w.loudY) * 0.5f))];
+            }
+    }
+    CHECK ((int) shapes.size() > rolls * 98 / 100);
+    CHECK (evenRuns <= rolls / 200); // five templates in six were even runs, or close to it
+    const auto range = 3 * scales[(size_t) base.scale].count + 1;
+    CHECK ((int) steps.size() == range);
+    for (const auto& [step, count] : steps)
+        CHECK (std::abs ((double) count * range / (rolls * maxNodes) - 1.0) < 0.15);
+    CHECK (turns.size() == 12);
+    for (const auto& [turn, count] : turns)
+        CHECK (std::abs ((double) count * 12.0 / wires - 1.0) < 0.15);
+    for (const auto count : places)
+        CHECK (count > wires / 80);
+}
+
+TEST (backing, "rolls bring a chord and a bass, and their wires are hit often enough to play")
+{
+    const auto base = startingPatch();
+    int often = 0, all = 0;
+    std::set<std::vector<int>> progressions;
+    for (int n = 0; n < numRolls; n += 5, ++all)
+    {
+        auto p = makeRoll (n, base, {}, {}, withBacking());
+        CHECK (p.has (Part::Chord) && p.has (Part::Bass) && p.has (Part::Melody) && p.harmony.lift >= 1);
+        const auto& h = p.harmony;
+        progressions.insert ({ h.degrees.begin(), h.degrees.begin() + h.count });
+        for (int i = 0; i < h.count; ++i)
+            CHECK (h.degrees[(size_t) i] < scales[(size_t) p.scale].count && (h.count == 1 || h.degrees[(size_t) i] != h.degrees[(size_t) ((i + 1) % h.count)]));
+        for (int i = 0; i < p.wireCount; ++i) // the count takes only the melody, so call the chord's wire that
+            p.wires[(size_t) i].part = p.wires[(size_t) i].part == Part::Chord ? Part::Melody : Part::Bass;
+        often += notesPerBar (p) >= 1.0f ? 1 : 0;
+    }
+    if (printStats)
+        std::printf ("      %.1f%% of chord wires are hit at least once a bar, %d progressions in %d\n", 100.0 * often / all, (int) progressions.size(), all);
+    CHECK (often >= all * 95 / 100);
+    CHECK ((int) progressions.size() > all * 3 / 4);
+}
+
+TEST (fullChords, "most strikes of the chord and the bass are played")
+{
+    std::array<int, numParts> played {}, all {};
+    int patchy = 0;
+    constexpr int rolls = 300;
+    constexpr double beats = 64.0;
+    for (int n = 0; n < rolls; ++n)
+    {
+        const auto p = makeRoll (n * 31, startingPatch(), {}, {}, withBacking());
+        Engine e;
+        e.prepare (48000.0);
+        std::array<std::set<long long>, numParts> times;
+        for (long long at = 0; at < (long long) (beats * 24000.0); at += 4096)
+        {
+            e.process ({ (double) at / 24000.0, 120.0, true }, {}, p, nullptr, 0, 4096);
+            for (int i = 0; i < e.numEvents(); ++i)
+                if (const auto& event = e.events()[i]; event.on)
+                    times[(size_t) event.part].insert (at + event.sample);
+        }
+        const auto& h = p.harmony;
+        for (const auto part : { Part::Chord, Part::Bass })
+        {
+            const auto strikes = (int) (beats / chordBeats[(size_t) h.lasts]) * strikesPerChord[(size_t) (part == Part::Chord ? h.chordStrikes : h.bassStrikes)];
+            const auto got = std::min (strikes, (int) times[(size_t) part].size());
+            all[(size_t) part] += strikes;
+            played[(size_t) part] += got;
+            patchy += part == Part::Chord && got * 4 < strikes * 3 ? 1 : 0;
+        }
+    }
+    const auto percent = [&] (Part part) { return 100 * played[(size_t) part] / all[(size_t) part]; };
+    if (printStats)
+        std::printf ("      %d%% of chord strikes and %d%% of bass strikes are played, %d of %d rolls miss over a quarter\n", percent (Part::Chord), percent (Part::Bass), patchy, rolls);
+    CHECK (percent (Part::Chord) >= 85 && percent (Part::Bass) >= 75);
+}
+
+// Of the notes over 16 bars, how many are struck with at least two others within 80 ms.
+float struckTogether (const RollSettings& settings, int rolls)
+{
+    int together = 0, all = 0;
+    for (int n = 0; n < rolls; ++n)
+    {
+        const auto p = makeRoll (n * 41, startingPatch(), {}, {}, settings);
+        Settings s;
+        s.grid = 0.25;
+        s.strength = 0.7f;
+        Engine e;
+        e.prepare (48000.0);
+        std::vector<long long> at;
+        for (long long now = 0; now < 64 * 24000; now += 4096)
+        {
+            e.process ({ (double) now / 24000.0, 120.0, true }, s, p, nullptr, 0, 4096);
+            for (int i = 0; i < e.numEvents(); ++i)
+                if (e.events()[i].on && e.events()[i].part == Part::Melody)
+                    at.push_back (now + e.events()[i].sample);
+        }
+        for (const auto a : at)
+        {
+            ++all;
+            together += std::count_if (at.begin(), at.end(), [a] (long long b) { return std::abs (a - b) < 3840; }) >= 3 ? 1 : 0;
+        }
+    }
+    return 100.0f * (float) together / (float) std::max (1, all);
+}
+
+TEST (chordsHappen, "bunches turn single notes into chords")
+{
+    RollSettings apart;
+    apart.bunches = Often::Never;
+    const auto with = struckTogether ({}, 200), without = struckTogether (apart, 200);
+    if (printStats)
+        std::printf ("      %.0f%% of notes are struck with two others or more, %.0f%% without bunches\n", with, without);
+    CHECK (with >= 60.0f && with > without + 25.0f);
+}
+
+TEST (bunchPitches, "a bunch is a low note with a chord around the root, and the melody is over it")
+{
+    auto base = startingPatch();
+    for (const auto scale : { 0, 2, 3, 8, 11 })
+        for (int n = 0; n < 500; ++n)
+        {
+            base.scale = scale;
+            const auto p = makeRoll (n, base, locked ({ Section::Scale, Section::Root }), {});
+            const auto count = scales[(size_t) scale].count;
+            for (int i = 0; i < maxNodes; ++i)
+            {
+                const auto step = p.nodes[(size_t) i].step;
+                if (p.isSolo (i))
+                    CHECK (step >= 0);
+                else if (p.behind (i) == 0)
+                    CHECK (step <= -count);
+                else
+                {
+                    CHECK (step >= -count / 2);
+                    CHECK (stepToSemitones (scale, step) - stepToSemitones (scale, p.nodes[(size_t) i - 1].step) >= 2);
+                }
+            }
+        }
+}
+
+TEST (settings, "Random keeps to its settings")
+{
+    const auto base = startingPatch();
+    RollSettings s;
+    s.nodes = { 3, 5 };
+    s.wires = { 5, 6 };
+    s.waves = { false, true, false };
+    s.spin = s.bass = Often::Never;
+    s.octaves = { 0, 1 };
+    s.chords = Often::Always;
+    s.voices = { 5, 5 };
+    s.lasts = { false, false, false, true };
+    for (int n = 0; n < 1000; ++n)
+    {
+        const auto p = makeRoll (n, base, {}, {}, s);
+        CHECK (p.nodeCount >= 3 && p.nodeCount <= 5 && p.wireCount >= 5 && p.wireCount <= 6);
+        CHECK (p.x.wave == Wave::Triangle && p.y.wave == Wave::Triangle && p.spin == 0);
+        CHECK (! p.has (Part::Bass) && p.has (Part::Chord) && p.harmony.voices == 5 && p.harmony.lasts == 3);
+        for (const auto& node : p.nodes)
+            CHECK (node.step >= 0 && node.step <= scales[(size_t) p.scale].count);
+    }
+    s.chords = s.bunches = Often::Never;
+    CHECK (makeRoll (3, base, {}, {}, s).harmony.lift == 0);
+    CHECK (! rollSection (3, base, Section::Chords, {}, {}, s).has (Part::Chord));
+    s.nodes = { 40, -3 };
+    s.waves = {};
+    s.octaves = { 2, 2 };
+    const auto t = tidied (s);
+    CHECK (t.nodes.low == 12 && t.nodes.high == 12 && t.waves[0] && t.octaves.low == 1 && t.octaves.high == 2);
+    CHECK (tidied (RollSettings {}) == RollSettings {});
+}
+
+TEST (chordDice, "CHORDS' dice changes the chords alone, and adds wires to play them when there are none")
+{
+    const auto base = startingPatch();
+    const auto p = rollSection (8, base, Section::Chords, {}, {}, withBacking());
+    CHECK (p.has (Part::Chord) && p.has (Part::Bass) && p.wireCount == base.wireCount + 2 && p.nodes == base.nodes && p.x == base.x);
+    const auto again = rollSection (9, p, Section::Chords, {}, {});
+    CHECK (again.wireCount == p.wireCount && ! (again.harmony == p.harmony));
+    CHECK (rollSection (8, base, Section::Chords, locked ({ Section::Wires }), {}).wireCount == base.wireCount);
+    CHECK (makeRoll (8, p, locked ({ Section::Chords }), {}).harmony == p.harmony);
+}
+
+TEST (items, "Random leaves alone each thing it's told to, and only that")
+{
+    const auto base = makeRoll (77, startingPatch(), {}, {});
+    const auto lfos = [] (const Patch& a, const Patch& b, auto what) { return a.x.*what == b.x.*what && a.y.*what == b.y.*what; };
+    const auto wires = [] (const Patch& a, const Patch& b, auto what)
+    {
+        for (int i = 0; i < std::min (a.wireCount, b.wireCount); ++i)
+            if (! (a.wires[(size_t) i].*what == b.wires[(size_t) i].*what))
+                return false;
+        return true;
+    };
+    const auto same = [&] (Item item, const Patch& a, const Patch& b)
+    {
+        const auto &h = a.harmony, &o = b.harmony;
+        switch (item)
+        {
+            case Item::Wave: return lfos (a, b, &AxisLfo::wave);
+            case Item::Freq: return lfos (a, b, &AxisLfo::freq);
+            case Item::Phase: return lfos (a, b, &AxisLfo::phase);
+            case Item::Vary: return lfos (a, b, &AxisLfo::variation);
+            case Item::Amp: return lfos (a, b, &AxisLfo::amp);
+            case Item::Surge: return lfos (a, b, &AxisLfo::fm);
+            case Item::Swell: return lfos (a, b, &AxisLfo::am);
+            case Item::Spin: return a.spin == b.spin;
+            case Item::NodeCount: return a.nodeCount == b.nodeCount;
+            case Item::WireCount: return a.wireCount == b.wireCount;
+            case Item::Place: return wires (a, b, &Wire::softX) && wires (a, b, &Wire::softY) && wires (a, b, &Wire::loudX) && wires (a, b, &Wire::loudY);
+            case Item::Parts: return wires (a, b, &Wire::part);
+            case Item::WirePitch: return wires (a, b, &Wire::pitch);
+            case Item::Chance: return wires (a, b, &Wire::chance);
+            case Item::WireLength: return wires (a, b, &Wire::stretch);
+            case Item::WireDirection: return wires (a, b, &Wire::direction);
+            case Item::NodePitch: return std::equal (a.nodes.begin(), a.nodes.end(), b.nodes.begin(), [] (const Node& m, const Node& n) { return m.step == n.step; });
+            case Item::Mutes: return std::equal (a.nodes.begin(), a.nodes.end(), b.nodes.begin(), [] (const Node& m, const Node& n) { return m.muted == n.muted; });
+            case Item::Source: return h.fromNodes == o.fromNodes;
+            case Item::Progression: return h.degrees == o.degrees;
+            case Item::ChordCount: return h.count == o.count;
+            case Item::Lasts: return h.lasts == o.lasts;
+            case Item::Voices: return h.voices == o.voices;
+            case Item::Spread: return h.open == o.open;
+            case Item::ChordStrikes: return h.chordStrikes == o.chordStrikes;
+            case Item::ChordHold: return h.chordHold == o.chordHold;
+            case Item::BassStrikes: return h.bassStrikes == o.bassStrikes;
+            case Item::BassHold: return h.bassHold == o.bassHold;
+            case Item::Lift: return h.lift == o.lift;
+            case Item::Follow: return h.follow == o.follow;
+            case Item::Bunch: return a.bunch == b.bunch;
+            case Item::Solo: return a.solo == b.solo;
+            case Item::Loose: return a.loose == b.loose;
+            default: return true; // NOTES, below
+        }
+    };
+    auto from = base;
+    from.nodes[2].muted = true;
+    from.wires[0].part = Part::Chord;
+    from.bunch = 1;
+    from.harmony.fromNodes = false;
+    from.harmony.lift = 0;
+    from.spin = 11;
+    const NoteControls odd { { 1.0f, 0.123f, 0.0f, 0.456f, 3.0f, 5.0f } };
+    for (int i = 0; i < numItems; ++i)
+    {
+        RollSettings only, without; // the one thing, and everything but
+        only.chords = only.bass = without.chords = without.bass = Often::Sometimes;
+        only.changes.fill (false);
+        only.changes[(size_t) i] = true;
+        without.changes[(size_t) i] = false;
+        auto changed = false;
+        for (int n = 0; n < 120; ++n)
+        {
+            const auto a = makeRoll (n, from, {}, {}, only), b = makeRoll (n, from, {}, {}, without);
+            CHECK (same ((Item) i, b, from));
+            changed = changed || ! same ((Item) i, a, from);
+            for (int other = 0; other < numItems; ++other)
+                CHECK (other == i || same ((Item) other, a, from));
+            const auto x = rollNotes (n, odd, only), y = rollNotes (n, odd, without);
+            for (int c = 0; c < 6; ++c)
+            {
+                const auto isThis = c + (int) Item::Quantize == i;
+                CHECK ((isThis ? y : x).value[(size_t) c] == odd.value[(size_t) c]);
+                changed = changed || (isThis && x.value[(size_t) c] != odd.value[(size_t) c]);
+            }
+        }
+        if (! changed)
+            std::printf ("      item %d never changed\n", i);
+        CHECK (changed);
+    }
+    RollSettings none;
+    none.changes.fill (false);
+    auto still = makeRoll (5, from, locked ({ Section::Scale, Section::Root }), {}, none);
+    still.number = from.number;
+    CHECK (still == from);
+}
+
 TEST (notes, "rolled note controls are in range, and the quietest is below the loudest")
 {
     for (int n = 0; n < numRolls; ++n)
     {
         const auto c = rollNotes (n);
-        CHECK (c[NoteControl::Quantize] >= 3 && c[NoteControl::Quantize] <= 7 && c[NoteControl::Length] >= 1 && c[NoteControl::Length] <= 8);
+        CHECK (c[NoteControl::Quantize] >= 0 && c[NoteControl::Quantize] <= 6 && c[NoteControl::Length] >= 5 && c[NoteControl::Length] <= 10);
         CHECK (c[NoteControl::VelocityMin] < c[NoteControl::VelocityMax] && c[NoteControl::VelocityMax] <= 127 && c == rollNotes (n));
     }
 }
@@ -202,6 +514,7 @@ TEST (cost, "rolling never allocates, and is quick enough for the audio thread")
     CHECK (best * 8.0 < 500.0);
     busiest.x.wave = busiest.y.wave = Wave::Random;
     busiest.x.fm = busiest.y.fm = busiest.x.am = busiest.y.am = 1.0f;
+    busiest.spin = 5;
     best = 1.0e9;
     for (int i = 0; i < 200; ++i)
     {

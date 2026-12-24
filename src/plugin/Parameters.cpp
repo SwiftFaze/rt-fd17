@@ -64,11 +64,30 @@ juce::String stretchText (float v)
     return "x" + juce::String (times, times < 1.0f ? 2 : 1);
 }
 
+juce::String spinText (int spin)
+{
+    if (spin == 0)
+        return "Off";
+    const auto beats = cycleBeats[(size_t) std::abs (spin) - 1];
+    return (spin < 0 ? "-" : "") + (beats >= 4.0 ? juce::String (beats / 4.0) + (beats > 4.0 ? " bars" : " bar") : juce::String (beats) + " beats");
+}
+
+juce::String chordLengthText (int lasts)
+{
+    const juce::StringArray names { "1/2 bar", "1 bar", "2 bars", "4 bars" };
+    return names[lasts];
+}
+
+juce::String chordName (const Patch& p, int degree, int root)
+{
+    return juce::MidiMessage::getMidiNoteName (foldToMidi (root + chordTone (p.scale, degree, 0)), true, false, 3);
+}
+
 //== Saving
 
 namespace
 {
-const juce::StringArray waveIds { "sine", "triangle", "random" }, directionIds { "both", "forward", "backward" };
+const juce::StringArray waveIds { "sine", "triangle", "random" }, directionIds { "both", "forward", "backward" }, partIds { "melody", "chord", "bass" }, oftenIds { "never", "sometimes", "always" };
 
 void saveLfo (juce::XmlElement& parent, const char* tag, const AxisLfo& lfo)
 {
@@ -117,6 +136,29 @@ std::unique_ptr<juce::XmlElement> toXml (const Patch& patch)
     xml->setAttribute ("root", patch.root);
     saveLfo (*xml, "X", patch.x);
     saveLfo (*xml, "Y", patch.y);
+    xml->setAttribute ("spin", patch.spin);
+    xml->setAttribute ("bunch", patch.bunch);
+    xml->setAttribute ("solo", patch.solo);
+    xml->setAttribute ("loose", patch.loose);
+    {
+        const auto& h = patch.harmony;
+        auto* e = xml->createNewChildElement ("Chords");
+        juce::StringArray degrees;
+        for (const auto d : h.degrees)
+            degrees.add (juce::String (d));
+        e->setAttribute ("count", h.count);
+        e->setAttribute ("degrees", degrees.joinIntoString (" "));
+        e->setAttribute ("lasts", h.lasts);
+        e->setAttribute ("voices", h.voices);
+        e->setAttribute ("open", h.open);
+        e->setAttribute ("chordStrikes", h.chordStrikes);
+        e->setAttribute ("bassStrikes", h.bassStrikes);
+        e->setAttribute ("chordHold", h.chordHold);
+        e->setAttribute ("bassHold", h.bassHold);
+        e->setAttribute ("lift", h.lift);
+        e->setAttribute ("follow", h.follow);
+        e->setAttribute ("fromNodes", h.fromNodes);
+    }
     for (const auto& n : patch.nodes)
     {
         auto* e = xml->createNewChildElement ("Node");
@@ -135,6 +177,7 @@ std::unique_ptr<juce::XmlElement> toXml (const Patch& patch)
         e->setAttribute ("chance", w.chance);
         e->setAttribute ("stretch", w.stretch);
         e->setAttribute ("direction", directionIds[(int) w.direction]);
+        e->setAttribute ("part", partIds[(int) w.part]);
     }
     return xml;
 }
@@ -151,6 +194,28 @@ Patch patchFromXml (const juce::XmlElement& xml)
             patch.scale = (int) s;
     loadLfo (xml, "X", patch.x);
     loadLfo (xml, "Y", patch.y);
+    patch.spin = juce::jlimit (-fastestSpin, fastestSpin, xml.getIntAttribute ("spin"));
+    patch.bunch = juce::jlimit (1, biggestBunch, xml.getIntAttribute ("bunch", 1));
+    patch.solo = juce::jlimit (0, mostSolo, xml.getIntAttribute ("solo", patch.solo));
+    patch.loose = number (xml, "loose", 0.0f, 1.0f, patch.loose);
+    if (const auto* e = xml.getChildByName ("Chords"))
+    {
+        auto& h = patch.harmony;
+        h.count = juce::jlimit (1, maxChords, e->getIntAttribute ("count", h.count));
+        const auto degrees = juce::StringArray::fromTokens (e->getStringAttribute ("degrees"), " ", "");
+        for (int i = 0; i < juce::jmin (maxChords, degrees.size()); ++i)
+            h.degrees[(size_t) i] = juce::jlimit (0, 11, degrees[i].getIntValue());
+        h.lasts = juce::jlimit (0, (int) chordBeats.size() - 1, e->getIntAttribute ("lasts", h.lasts));
+        h.voices = juce::jlimit (fewestVoices, mostVoices, e->getIntAttribute ("voices", h.voices));
+        h.open = e->getBoolAttribute ("open", h.open);
+        h.chordStrikes = juce::jlimit (0, (int) strikesPerChord.size() - 1, e->getIntAttribute ("chordStrikes", h.chordStrikes));
+        h.bassStrikes = juce::jlimit (0, (int) strikesPerChord.size() - 1, e->getIntAttribute ("bassStrikes", h.bassStrikes));
+        h.chordHold = number (*e, "chordHold", shortestHold, 1.0f, h.chordHold);
+        h.bassHold = number (*e, "bassHold", shortestHold, 1.0f, h.bassHold);
+        h.lift = juce::jlimit (0, highestLift, e->getIntAttribute ("lift", h.lift));
+        h.follow = number (*e, "follow", 0.0f, 1.0f, h.follow);
+        h.fromNodes = e->getBoolAttribute ("fromNodes", false); // before this, they all came from the progression
+    }
     size_t n = 0;
     for (const auto* e : xml.getChildWithTagNameIterator ("Node"))
         if (n < maxNodes)
@@ -168,6 +233,7 @@ Patch patchFromXml (const juce::XmlElement& xml)
         w.chance = number (*e, "chance", 0.0f, 1.0f, 1.0f);
         w.stretch = number (*e, "stretch", -2.0f, 2.0f, 0.0f);
         w.direction = (Direction) juce::jmax (0, directionIds.indexOf (e->getStringAttribute ("direction")));
+        w.part = (Part) juce::jmax (0, partIds.indexOf (e->getStringAttribute ("part")));
         if (w.length() >= shortestWire * 0.99f)
             patch.wires[(size_t) patch.wireCount++] = w;
     }
@@ -196,6 +262,73 @@ Sound soundFromXml (const juce::XmlElement& xml)
             sound.notes.value[i] = number (*e, noteIds[i], 0.0f, 127.0f, sound.notes.value[i]); // the parameter does the rest
     }
     return sound;
+}
+
+std::unique_ptr<juce::XmlElement> toXml (const RollSettings& s)
+{
+    auto xml = std::make_unique<juce::XmlElement> ("Random");
+    const auto range = [&] (const char* name, const RollSettings::Range& r) { xml->setAttribute (name, juce::String (r.low) + " " + juce::String (r.high)); };
+    const auto bits = [&] (const char* name, const auto& all)
+    {
+        juce::String text;
+        for (const auto on : all)
+            text << (on ? "1" : "0");
+        xml->setAttribute (name, text);
+    };
+    range ("nodes", s.nodes);
+    range ("wires", s.wires);
+    range ("octaves", s.octaves);
+    range ("voices", s.voices);
+    bits ("waves", s.waves);
+    bits ("lasts", s.lasts);
+    bits ("changes", s.changes);
+    xml->setAttribute ("source", s.source);
+    xml->setAttribute ("bunches", oftenIds[(int) s.bunches]);
+    xml->setAttribute ("bend", s.bend);
+    xml->setAttribute ("wireLength", s.wireLength);
+    xml->setAttribute ("spin", oftenIds[(int) s.spin]);
+    xml->setAttribute ("chords", oftenIds[(int) s.chords]);
+    xml->setAttribute ("bass", oftenIds[(int) s.bass]);
+    return xml;
+}
+
+RollSettings rollSettingsFromXml (const juce::XmlElement* xml)
+{
+    RollSettings s;
+    if (xml == nullptr)
+        return s;
+    const auto range = [&] (const char* name, RollSettings::Range& r)
+    {
+        const auto both = juce::StringArray::fromTokens (xml->getStringAttribute (name), " ", "");
+        if (both.size() == 2)
+            r = { both[0].getIntValue(), both[1].getIntValue() };
+    };
+    const auto bits = [&] (const char* name, auto& all)
+    {
+        const auto text = xml->getStringAttribute (name);
+        for (size_t i = 0; i < all.size() && (int) i < text.length(); ++i) // a new one keeps what it comes with
+            all[i] = text[(int) i] == '1';
+    };
+    const auto often = [&] (const char* name, Often& o)
+    {
+        if (const auto i = oftenIds.indexOf (xml->getStringAttribute (name)); i >= 0)
+            o = (Often) i;
+    };
+    range ("nodes", s.nodes);
+    range ("wires", s.wires);
+    range ("octaves", s.octaves);
+    range ("voices", s.voices);
+    bits ("waves", s.waves);
+    bits ("lasts", s.lasts);
+    bits ("changes", s.changes);
+    s.source = xml->getIntAttribute ("source", s.source);
+    often ("bunches", s.bunches);
+    s.bend = xml->getIntAttribute ("bend", s.bend);
+    s.wireLength = xml->getIntAttribute ("wireLength", s.wireLength);
+    often ("spin", s.spin);
+    often ("chords", s.chords);
+    often ("bass", s.bass);
+    return tidied (s);
 }
 
 } // namespace fd17

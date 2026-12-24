@@ -57,11 +57,12 @@ inline double waveAt (Wave wave, double cycles)
 }
 
 // One node's swing along one axis. The random wave is one path that all nodes follow, as
-// they do the others. FM and AM differ from node to node, which pulls the ribbon apart.
+// they do the others. FM and AM differ from node to node, which pulls the ribbon apart, but
+// a bunch shares them and stays together.
 struct Swing
 {
-    Swing (const AxisLfo& l, int axis, int node)
-        : lfo (l), path (Drift::stream (l.seed, axis, 0)), speeds (Drift::stream (l.seed, axis, 100 + node)), swings (Drift::stream (l.seed, axis, 200 + node)) {}
+    Swing (const AxisLfo& l, int axis, int group, float howFar = 1.0f)
+        : lfo (l), amp (l.amp * howFar), path (Drift::stream (l.seed, axis, 0)), speeds (Drift::stream (l.seed, axis, 100 + group)), swings (Drift::stream (l.seed, axis, 200 + group)) {}
 
     bool isPlain() const { return lfo.wave != Wave::Random && lfo.fm <= 0.0f && lfo.am <= 0.0f; }
 
@@ -73,19 +74,34 @@ struct Swing
         const auto bent = lfo.fm > 0.0f ? cycles + (Number) lfo.fm * Drift::at (cycles, speeds) : cycles;
         const auto v = lfo.wave == Wave::Random ? Drift::at (bent * (Number) 2, path) : shape (bent);
         const auto less = lfo.am > 0.0f ? (Number) lfo.am * ((Number) 0.5 + (Number) 0.5 * Drift::at (cycles, swings)) : (Number) 0;
-        return (Number) lfo.amp * v * ((Number) 1 - less);
+        return (Number) amp * v * ((Number) 1 - less);
     }
     double at (double cycles) const { return at (cycles, [this] (double c) { return waveAt (lfo.wave, c); }); }
 
     const AxisLfo& lfo;
+    float amp;
     uint32_t path, speeds, swings;
 };
 
+// The field turned clockwise by part of a turn, shrunk just enough that nothing leaves it.
+struct Turn
+{
+    explicit Turn (double turns)
+    {
+        const auto angle = 6.283185307179586 * (turns - std::floor (turns));
+        const auto c = std::cos (angle), s = std::sin (angle), fit = 1.0 / (std::abs (c) + std::abs (s));
+        along = c * fit;
+        across = s * fit;
+    }
+    Point operator() (Point p) const { return { p.x * along + p.y * across, p.y * along - p.x * across }; }
+    double along, across;
+};
+
 // Cycles a beat for one node. Capped, so a node never outruns the ticks it's looked at on.
-inline double nodeRate (const AxisLfo& lfo, int node, double speed, double bpm)
+inline double nodeRate (const AxisLfo& lfo, int group, double speed, double bpm)
 {
     const auto base = lfo.sync ? 1.0 / cycleBeats[(size_t) cycleIndex (lfo.freq)] : freeHz (lfo.freq) * 60.0 / bpm;
-    return std::min (16.0, base * speed * (1.0 + node * variationRatio (lfo.variation)));
+    return std::min (16.0, base * speed * (1.0 + group * variationRatio (lfo.variation)));
 }
 
 class Motion
@@ -96,6 +112,8 @@ public:
     {
         offset = {};
         rates = ratesOf (p, speed, bpm);
+        turned = 0.0;
+        turning = turnsPerBeat (p.spin) * speed;
     }
 
     // The song went from one place to another, and the nodes stay where they are.
@@ -104,6 +122,7 @@ public:
         for (size_t axis = 0; axis < 2; ++axis)
             for (size_t i = 0; i < maxNodes; ++i)
                 offset[axis][i] += (from - to) * rates[axis][i];
+        turned += (from - to) * turning;
     }
 
     // Call before asking for positions. If a speed changed since last time, every node
@@ -114,15 +133,22 @@ public:
         for (size_t axis = 0; axis < 2; ++axis)
             for (size_t i = 0; i < maxNodes; ++i)
                 if (now[axis][i] != rates[axis][i])
-                    offset[axis][i] += beat * (rates[axis][i] - now[axis][i]);
+                    offset[axis][i] += (beat - p.lag ((int) i)) * (rates[axis][i] - now[axis][i]);
         rates = now;
+        const auto turningNow = turnsPerBeat (p.spin) * speed;
+        turned += beat * (turning - turningNow);
+        turning = turningNow;
     }
 
     Point at (const Patch& p, int node, double beat) const
     {
         const auto i = (size_t) node;
-        return { Swing (p.x, 0, node).at (beat * rates[0][i] + node * phaseCycles (p.x.phase) + offset[0][i]),
-                 Swing (p.y, 1, node).at (beat * rates[1][i] + node * phaseCycles (p.y.phase) + 0.25 + offset[1][i]) };
+        const auto group = p.groupOf (node);
+        const auto reach = p.reach (node);
+        beat -= p.lag (node); // a bunch follows its first along the same way
+        const Point at { Swing (p.x, 0, group, reach).at (beat * rates[0][i] + group * phaseCycles (p.x.phase) + offset[0][i]),
+                         Swing (p.y, 1, group, reach).at (beat * rates[1][i] + group * phaseCycles (p.y.phase) + 0.25 + offset[1][i]) };
+        return turning == 0.0 && turned == 0.0 ? at : Turn (beat * turning + turned) (at);
     }
 
 private:
@@ -132,13 +158,14 @@ private:
         PerNode r;
         for (int i = 0; i < maxNodes; ++i)
         {
-            r[0][(size_t) i] = nodeRate (p.x, i, speed, bpm);
-            r[1][(size_t) i] = nodeRate (p.y, i, speed, bpm);
+            r[0][(size_t) i] = nodeRate (p.x, p.groupOf (i), speed, bpm);
+            r[1][(size_t) i] = nodeRate (p.y, p.groupOf (i), speed, bpm);
         }
         return r;
     }
 
     PerNode offset {}, rates {};
+    double turned = 0.0, turning = 0.0; // the spin's offset and rate
 };
 
 } // namespace fd17

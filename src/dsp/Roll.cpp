@@ -3,16 +3,26 @@
 #include "Motion.h"
 #include "Rng.h"
 
+#include <utility>
+
 namespace fd17
 {
 
 namespace
 {
-enum class Recipe { Ribbon, Swarm, Pendulum, Orbit, Cage, Sparse, Wander };
-constexpr int numRecipes = 7;
-
 float between (Rng& r, float low, float high) { return low + (high - low) * r.uniform(); }
 bool oneIn (Rng& r, int n) { return r.range (1, n) == 1; }
+bool comesUp (Rng& r, Often often) { return often == Often::Always || (often == Often::Sometimes && oneIn (r, 2)); }
+
+template <size_t size>
+int pickAllowed (Rng& r, const std::array<bool, size>& allowed)
+{
+    auto left = r.range (1, std::max (1, (int) std::count (allowed.begin(), allowed.end(), true)));
+    for (size_t i = 0; i < size; ++i)
+        if (allowed[i] && --left == 0)
+            return (int) i;
+    return 0;
+}
 
 // Speeds are places in cycleBeats: 0 is 16 bars, 6 is 2 bars, 8 a bar, 12 a beat.
 void setSpeed (AxisLfo& lfo, int cycle)
@@ -24,191 +34,232 @@ void setSpeed (AxisLfo& lfo, int cycle)
         lfo.freq = std::clamp ((float) (std::log (2.0 / cycleBeats[(size_t) cycle] / 0.01) / std::log (400.0)), 0.0f, 1.0f);
 }
 
-void rollMotion (Patch& p, Recipe recipe, Rng& r)
+void rollMotion (Patch& p, const RollSettings& settings, Rng& r)
 {
-    const auto syncX = p.x.sync, syncY = p.y.sync;
-    p.x = p.y = {};
-    p.x.sync = syncX;
-    p.y.sync = syncY;
-    p.nodeCount = r.range (5, 10);
-    p.x.amp = between (r, 0.75f, 1.0f);
-    p.y.amp = between (r, 0.65f, 1.0f);
-    auto speedX = r.range (4, 8), speedY = r.range (3, 8);
-    switch (recipe)
-    {
-        case Recipe::Ribbon:
-            p.x.phase = between (r, 0.15f, 0.4f);
-            p.y.phase = between (r, 0.15f, 0.45f);
-            break;
-        case Recipe::Swarm:
-            p.nodeCount = r.range (7, maxNodes);
-            p.x.phase = between (r, 0.4f, 1.0f);
-            p.y.phase = between (r, 0.4f, 1.0f);
-            p.x.variation = between (r, 0.25f, 0.7f);
-            p.y.variation = between (r, 0.25f, 0.7f);
-            break;
-        case Recipe::Pendulum:
-            p.x.phase = between (r, 0.1f, 0.35f);
-            p.y.phase = between (r, 0.3f, 0.9f);
-            p.y.amp = between (r, 0.2f, 0.5f);
-            p.x.amp = between (r, 0.9f, 1.0f);
-            p.x.variation = oneIn (r, 2) ? between (r, 0.15f, 0.45f) : 0.0f;
-            break;
-        case Recipe::Orbit:
-            speedY = speedX + (oneIn (r, 2) ? 0 : r.range (-1, 1));
-            p.x.phase = between (r, 0.25f, 0.55f);
-            p.y.phase = p.x.phase;
-            p.y.variation = p.x.variation = oneIn (r, 3) ? between (r, 0.1f, 0.3f) : 0.0f;
-            break;
-        case Recipe::Cage:
-            p.x.wave = p.y.wave = Wave::Triangle;
-            p.x.phase = between (r, 0.2f, 0.7f);
-            p.y.phase = between (r, 0.2f, 0.7f);
-            break;
-        case Recipe::Sparse:
-            p.nodeCount = r.range (1, 4);
-            p.x.phase = between (r, 0.3f, 1.0f);
-            p.y.phase = between (r, 0.3f, 1.0f);
-            speedX = r.range (4, 7);
-            speedY = r.range (2, 6);
-            break;
-        case Recipe::Wander:
-            p.x.wave = p.y.wave = Wave::Random;
-            p.x.phase = between (r, 0.2f, 0.7f);
-            p.y.phase = between (r, 0.2f, 0.7f);
-            break;
-    }
-    if (oneIn (r, 6))
-        p.x.wave = p.x.wave == Wave::Sine ? Wave::Triangle : Wave::Sine;
-    // Most sounds are bent out of shape a little, some a lot.
-    if (oneIn (r, 5))
-        (oneIn (r, 2) ? p.x : p.y).wave = Wave::Random;
+    p.nodeCount = r.range (settings.nodes.low, settings.nodes.high);
+    constexpr float bent[] { 0.25f, 0.5f, 0.8f }, furthest[] { 0.4f, 0.8f, 1.0f };
     for (auto* lfo : { &p.x, &p.y })
     {
+        *lfo = AxisLfo { (Wave) pickAllowed (r, settings.waves), lfo->sync };
+        lfo->phase = between (r, 0.08f, 1.0f);
+        lfo->variation = oneIn (r, 2) ? between (r, 0.05f, 0.6f) : 0.0f;
+        lfo->amp = between (r, 0.65f, 1.0f);
         lfo->seed = r.range (0, 9999);
-        if (oneIn (r, 2))
-            lfo->fm = between (r, 0.1f, oneIn (r, 3) ? 0.9f : 0.45f);
-        if (oneIn (r, 3))
-            lfo->am = between (r, 0.2f, 0.7f);
+        for (auto* bend : { &lfo->fm, &lfo->am })
+            if (r.uniform() < bent[settings.bend])
+                *bend = between (r, 0.1f, furthest[settings.bend]);
+        setSpeed (*lfo, r.range (3, 8));
     }
-    setSpeed (p.x, speedX);
-    setSpeed (p.y, speedY);
+    p.spin = comesUp (r, settings.spin) ? r.range (1, 9) * (oneIn (r, 2) ? 1 : -1) : 0;
+    p.bunch = comesUp (r, settings.bunches) ? r.range (3, 5) : 1;
+    p.solo = r.range (1, 3);
+    p.loose = between (r, 0.1f, 0.6f);
 }
 
-// A wire through a point at an angle, 0 being upright, either end loud.
-Wire makeWire (Rng& r, float x, float y, float angle, float length)
+// Puts back what Random may not change.
+void keepMotion (Patch& p, const Patch& base, const RollSettings& settings)
+{
+    for (const auto axis : { &Patch::x, &Patch::y })
+    {
+        auto& lfo = p.*axis;
+        const auto& was = base.*axis;
+        const auto keep = [&] (Item item, auto AxisLfo::*what) { if (! settings[item]) lfo.*what = was.*what; };
+        keep (Item::Wave, &AxisLfo::wave);
+        keep (Item::Freq, &AxisLfo::freq);
+        keep (Item::Phase, &AxisLfo::phase);
+        keep (Item::Vary, &AxisLfo::variation);
+        keep (Item::Amp, &AxisLfo::amp);
+        keep (Item::Surge, &AxisLfo::fm);
+        keep (Item::Swell, &AxisLfo::am);
+        if (! settings[Item::Wave] && ! settings[Item::Surge] && ! settings[Item::Swell])
+            lfo.seed = was.seed;
+    }
+    if (! settings[Item::Spin])
+        p.spin = base.spin;
+    if (! settings[Item::NodeCount])
+        p.nodeCount = base.nodeCount;
+    if (! settings[Item::Bunch])
+        p.bunch = base.bunch;
+    if (! settings[Item::Solo])
+        p.solo = base.solo;
+    if (! settings[Item::Loose])
+        p.loose = base.loose;
+}
+
+// A wire that wasn't there before has nothing to keep, so it gets what a plain one has.
+void keepWire (Wire& w, const Patch& base, int index, const RollSettings& settings)
+{
+    const auto isNew = index >= base.wireCount;
+    const Wire was = isNew ? Wire {} : base.wires[(size_t) index];
+    if (! settings[Item::Place] && ! isNew)
+    {
+        w.softX = was.softX;
+        w.softY = was.softY;
+        w.loudX = was.loudX;
+        w.loudY = was.loudY;
+    }
+    const auto keep = [&] (Item item, auto Wire::*what) { if (! settings[item]) w.*what = was.*what; };
+    keep (Item::Parts, &Wire::part);
+    keep (Item::WirePitch, &Wire::pitch);
+    keep (Item::Chance, &Wire::chance);
+    keep (Item::WireLength, &Wire::stretch);
+    keep (Item::WireDirection, &Wire::direction);
+}
+
+// A wire anywhere, at any angle, with either end loud.
+Wire anyWire (Rng& r, float middle, float shortest, float longest)
 {
     constexpr float edge = 0.96f;
-    const auto dx = std::sin (angle) * length * 0.5f, dy = std::cos (angle) * length * 0.5f;
     Wire w;
-    w.softX = std::clamp (x - dx, -edge, edge);
-    w.softY = std::clamp (y - dy, -edge, edge);
-    w.loudX = std::clamp (x + dx, -edge, edge);
-    w.loudY = std::clamp (y + dy, -edge, edge);
+    for (int tries = 0; tries < 12; ++tries)
+    {
+        const auto x = r.bipolar() * middle, y = r.bipolar() * middle, angle = r.uniform() * 6.2831853f, half = between (r, shortest, longest) * 0.5f;
+        const auto dx = std::sin (angle) * half, dy = std::cos (angle) * half;
+        w.softX = x - dx;
+        w.softY = y - dy;
+        w.loudX = x + dx;
+        w.loudY = y + dy;
+        if (std::max ({ std::abs (w.softX), std::abs (w.softY), std::abs (w.loudX), std::abs (w.loudY) }) <= edge)
+            return w;
+    }
+    for (auto* v : { &w.softX, &w.softY, &w.loudX, &w.loudY })
+        *v = std::clamp (*v, -edge, edge);
     if (w.length() < 0.3f) // squashed into a corner
     {
-        w.softX = w.loudX = std::clamp (x, -edge, edge);
         w.softY = -0.4f;
         w.loudY = 0.4f;
     }
-    if (oneIn (r, 4))
-    {
-        std::swap (w.softX, w.loudX);
-        std::swap (w.softY, w.loudY);
-    }
-    const int pitches[] { 0, 0, 0, 0, 0, 12, 12, -12, 7, 7, 5, 3, -5, 24 };
-    w.pitch = pitches[r.range (0, 13)];
-    w.chance = oneIn (r, 4) ? between (r, 0.35f, 0.9f) : 1.0f;
-    w.stretch = oneIn (r, 3) ? (float) r.range (-4, 4) * 0.5f : 0.0f;
+    return w;
+}
+
+Wire melodyWire (Rng& r, const RollSettings& settings)
+{
+    constexpr float shortest[] { 0.3f, 0.3f, 1.0f }, longest[] { 0.8f, 1.8f, 1.9f };
+    auto w = anyWire (r, 0.9f, shortest[settings.wireLength], longest[settings.wireLength]);
+    w.pitch = oneIn (r, 2) ? r.range (-5, 12) : 0;
+    w.chance = oneIn (r, 4) ? between (r, 0.35f, 0.95f) : 1.0f;
+    w.stretch = oneIn (r, 3) ? between (r, -2.0f, 2.0f) : 0.0f;
     w.direction = oneIn (r, 4) ? (oneIn (r, 2) ? Direction::Forward : Direction::Backward) : Direction::Both;
     return w;
 }
 
-void rollWires (Patch& p, Recipe recipe, Rng& r)
+// Long and near the middle, where the nodes keep passing: a chord or bass wire that's never
+// hit is a hole in the music.
+Wire backingWire (Rng& r, Part part)
 {
-    constexpr float pi = 3.14159265f;
-    p.wireCount = 0;
-    const auto add = [&] (float x, float y, float angle, float length)
-    {
-        if (p.wireCount < maxWires)
-            p.wires[(size_t) p.wireCount++] = makeWire (r, x, y, angle, length);
-    };
-    switch (recipe)
-    {
-        case Recipe::Ribbon:
-            for (int i = 0, n = r.range (2, 3); i < n; ++i)
-                add (-0.65f + 1.3f * ((float) i + 0.5f * r.uniform()) / (float) n + 0.1f, r.bipolar() * 0.15f, r.bipolar() * 0.35f, between (r, 1.2f, 1.9f));
-            break;
-        case Recipe::Swarm:
-        case Recipe::Wander:
-            for (int i = 0, n = r.range (4, 6); i < n; ++i)
-                add (r.bipolar() * 0.75f, r.bipolar() * 0.75f, r.uniform() * pi, between (r, 0.4f, 0.8f));
-            break;
-        case Recipe::Pendulum:
-        {
-            const auto fromX = oneIn (r, 2) ? -0.2f : 0.2f;
-            for (int i = 0, n = r.range (3, 5); i < n; ++i)
-                add (fromX + ((float) i / (float) (n - 1) - 0.5f) * 1.3f, 0.0f, ((float) i / (float) (n - 1) - 0.5f) * between (r, 0.6f, 1.2f), between (r, 1.0f, 1.7f));
-            break;
-        }
-        case Recipe::Orbit:
-        {
-            const auto turn = r.uniform() * pi;
-            for (int i = 0, n = r.range (2, 4); i < n; ++i) // spokes round the middle
-            {
-                const auto a = turn + (float) i * 2.0f * pi / (float) n;
-                add (std::sin (a) * 0.55f, std::cos (a) * 0.55f, a, between (r, 0.6f, 0.9f));
-            }
-            break;
-        }
-        case Recipe::Cage:
-        {
-            const auto w = between (r, 0.35f, 0.7f), h = between (r, 0.35f, 0.7f);
-            add (-w, 0.0f, 0.0f, 2.0f * h);
-            add (w, 0.0f, 0.0f, 2.0f * h);
-            add (0.0f, h, pi * 0.5f, 2.0f * w);
-            add (0.0f, -h, pi * 0.5f, 2.0f * w);
-            break;
-        }
-        case Recipe::Sparse:
-            for (int i = 0, n = r.range (1, 2); i < n; ++i)
-            {
-                add (r.bipolar() * 0.5f, 0.0f, r.bipolar() * 0.6f, between (r, 1.4f, 1.9f));
-                p.wires[(size_t) p.wireCount - 1].chance = between (r, 0.4f, 0.85f);
-            }
-            break;
-    }
+    auto w = anyWire (r, 0.4f, 1.2f, 1.8f);
+    w.part = part;
+    return w;
 }
 
-void rollPitches (Patch& p, Rng& r)
+bool hasBacking (const Patch& p) { return p.has (Part::Chord) || p.has (Part::Bass); }
+
+void rollWires (Patch& p, const Patch& base, const RollSettings& settings, Rng& r)
 {
-    const auto count = scales[(size_t) p.scale].count, highest = highestStep (p.scale);
-    const auto shape = r.range (0, 5);
-    const auto start = r.range (-count, count / 2), stride = r.range (1, 3);
-    const int homes[] { start, start + r.range (3, count + 2) };
+    p.wireCount = 0;
+    const auto rolled = r.range (settings.wires.low, settings.wires.high);
+    const auto total = settings[Item::WireCount] ? rolled : base.wireCount;
+    const auto hasRoom = [&] { return settings[Item::WireCount] || p.wireCount + 1 < total; }; // and one for the melody
+    if (comesUp (r, settings.bass) && hasRoom())
+        p.wires[(size_t) p.wireCount++] = backingWire (r, Part::Bass);
+    if (comesUp (r, settings.chords) && hasRoom())
+        p.wires[(size_t) p.wireCount++] = backingWire (r, Part::Chord);
+    while (p.wireCount < total || (settings[Item::WireCount] && ! p.has (Part::Melody)))
+        p.wires[(size_t) p.wireCount++] = melodyWire (r, settings);
+    for (int i = 0; i < p.wireCount; ++i)
+        keepWire (p.wires[(size_t) i], base, i, settings);
+}
+
+// A node on its own gets any note in the range, or in its upper half when there are bunches
+// below it. One that's taken is drawn again, a few times, so they don't pile up. A bunch is
+// a chord from the bottom up: a low note, then the rest from around the root, in steps too
+// wide to clash. Close chords further down are mud.
+void rollPitches (Patch& p, const RollSettings& settings, Rng& r)
+{
+    const auto count = scales[(size_t) p.scale].count;
+    const auto lowest = settings.octaves.low * count, highest = settings.octaves.high * count;
+    const auto narrowest = count >= 12 ? 3 : count >= 7 ? 2 : 1, widest = count >= 12 ? 5 : count >= 7 ? 4 : 3;
+    int before = 0;
     for (int i = 0; i < maxNodes; ++i)
     {
         int step = 0;
-        switch (shape)
+        if (p.isSolo (i))
+            for (int tries = 0; tries < 4; ++tries)
+            {
+                step = r.range (p.bunch > 1 ? (lowest + highest) / 2 : lowest, highest);
+                if (std::none_of (p.nodes.begin(), p.nodes.begin() + i, [step] (const Node& n) { return n.step == step; }))
+                    break;
+            }
+        else if (p.behind (i) == 0)
+            step = r.range (lowest, std::min (highest, lowest + count));
+        else
         {
-            case 0: step = start + i * stride; break;                                   // rising
-            case 1: step = start + count + 2 - i * stride; break;                       // falling
-            case 2: step = start + std::abs (i - 5) * stride; break;                    // a V
-            case 3: step = homes[i % 2] + r.range (-1, 2); break;                       // two clusters
-            case 4: step = r.range (-highest, highest); break;                          // leaps
-            default: step = start + (i % 3) * 2 + (i / 3) * count; break;               // a chord up the octaves
+            step = before + r.range (narrowest, widest);
+            if (p.behind (i) == 1)
+                step = std::max (step, r.range (-count / 2, count / 3));
         }
         while (step > highest)
             step -= count;
-        while (step < -highest)
-            step += count;
-        p.nodes[(size_t) i].step = step;
-        p.nodes[(size_t) i].muted = false;
+        p.nodes[(size_t) i] = { step, false };
+        before = step;
     }
 }
 
+void keepPitches (Patch& p, const Patch& base, const RollSettings& settings)
+{
+    for (size_t i = 0; i < maxNodes; ++i)
+    {
+        if (! settings[Item::NodePitch])
+            p.nodes[i].step = base.nodes[i].step;
+        if (! settings[Item::Mutes])
+            p.nodes[i].muted = base.nodes[i].muted;
+    }
+}
+
+void rollChords (Patch& p, const RollSettings& settings, Rng& r)
+{
+    auto& h = p.harmony;
+    const auto was = h;
+    h = {};
+    const auto count = scales[(size_t) p.scale].count;
+    h.count = r.range (2, maxChords);
+    for (int i = 0; i < maxChords; ++i) // any chord, but never the same twice running
+        h.degrees[(size_t) i] = i == 0 ? r.range (0, count - 1) : (h.degrees[(size_t) i - 1] + r.range (1, count - 1)) % count;
+    if (h.degrees[(size_t) h.count - 1] == h.degrees[0] && h.count > 2)
+        --h.count; // nor where it comes round
+    h.lasts = pickAllowed (r, settings.lasts);
+    h.voices = r.range (settings.voices.low, settings.voices.high);
+    h.open = oneIn (r, 2);
+    h.chordStrikes = oneIn (r, 4) ? 1 : 0;
+    h.bassStrikes = oneIn (r, 3) ? r.range (1, 2) : 0;
+    h.chordHold = between (r, 0.75f, 1.0f);
+    h.bassHold = between (r, 0.6f, 1.0f);
+    const auto lift = oneIn (r, 6) ? 2 : 1;
+    const auto follow = between (r, 0.3f, 0.9f);
+    if (hasBacking (p) || p.bunch > 1) // with nothing under it, the melody is left as it is
+    {
+        h.lift = lift;
+        h.follow = follow;
+    }
+    const auto fromNodes = oneIn (r, 2);
+    h.fromNodes = settings.source == 0 || (settings.source == 1 && fromNodes);
+    const auto keep = [&] (Item item, auto Harmony::*what) { if (! settings[item]) h.*what = was.*what; };
+    keep (Item::Source, &Harmony::fromNodes);
+    keep (Item::Progression, &Harmony::degrees);
+    keep (Item::ChordCount, &Harmony::count);
+    keep (Item::Lasts, &Harmony::lasts);
+    keep (Item::Voices, &Harmony::voices);
+    keep (Item::Spread, &Harmony::open);
+    keep (Item::ChordStrikes, &Harmony::chordStrikes);
+    keep (Item::ChordHold, &Harmony::chordHold);
+    keep (Item::BassStrikes, &Harmony::bassStrikes);
+    keep (Item::BassHold, &Harmony::bassHold);
+    keep (Item::Lift, &Harmony::lift);
+    keep (Item::Follow, &Harmony::follow);
+}
+
 // Brings a sound towards wanted times as many notes. Speed first, then wires and nodes.
-void adjust (Patch& p, const Locks& locks, float wanted, Rng& r)
+void adjust (Patch& p, const Patch& base, const Locks& locks, const RollSettings& settings, float wanted, Rng& r)
 {
     wanted = std::clamp (wanted, 0.02f, 16.0f);
     if (! locks[Section::Motion])
@@ -216,6 +267,8 @@ void adjust (Patch& p, const Locks& locks, float wanted, Rng& r)
         auto reached = 1.0f;
         for (auto* lfo : { &p.x, &p.y })
         {
+            if (! settings[Item::Freq])
+                break;
             const auto before = lfo->sync ? 1.0 / cycleBeats[(size_t) cycleIndex (lfo->freq)] : freeHz (lfo->freq);
             if (lfo->sync)
             {
@@ -231,34 +284,52 @@ void adjust (Patch& p, const Locks& locks, float wanted, Rng& r)
             reached *= std::sqrt ((float) (after / before));
         }
         wanted /= reached;
-        if (wanted > 1.3f && p.nodeCount < maxNodes)
+        if (wanted > 1.3f && settings[Item::NodeCount] && p.nodeCount < settings.nodes.high)
         {
-            const auto n = std::min (maxNodes, (int) std::ceil ((float) p.nodeCount * wanted));
+            const auto n = std::min (settings.nodes.high, (int) std::ceil ((float) p.nodeCount * wanted));
             wanted *= (float) p.nodeCount / (float) n;
             p.nodeCount = n;
         }
     }
     if (locks[Section::Wires])
         return;
+    // Only the melody's.
+    const auto isMelody = [&p] (int w) { return p.wires[(size_t) w].part == Part::Melody; };
+    auto melody = (int) std::count_if (p.wires.begin(), p.wires.begin() + p.wireCount, [] (const Wire& w) { return w.part == Part::Melody; });
     if (wanted > 1.3f)
     {
         for (int w = 0; w < p.wireCount; ++w)
+            if (isMelody (w))
+            {
+                if (settings[Item::Chance])
+                    p.wires[(size_t) w].chance = 1.0f;
+                if (settings[Item::WireDirection])
+                    p.wires[(size_t) w].direction = Direction::Both;
+            }
+        const auto most = settings[Item::WireCount] ? std::max (p.wireCount, settings.wires.high) : p.wireCount;
+        for (int n = std::min (most, p.wireCount - melody + (int) std::ceil ((float) std::max (1, melody) * wanted)); p.wireCount < n;)
         {
-            p.wires[(size_t) w].chance = 1.0f;
-            p.wires[(size_t) w].direction = Direction::Both;
+            auto w = anyWire (r, 0.6f, 1.0f, 1.8f);
+            w.pitch = oneIn (r, 2) ? r.range (-5, 12) : 0;
+            keepWire (w, base, p.wireCount, settings);
+            p.wires[(size_t) p.wireCount++] = w;
         }
-        for (int n = std::min (maxWires, (int) std::ceil ((float) std::max (1, p.wireCount) * wanted)); p.wireCount < n;)
-            p.wires[(size_t) p.wireCount++] = makeWire (r, r.bipolar() * 0.6f, r.bipolar() * 0.3f, r.bipolar() * 0.8f, between (r, 1.0f, 1.8f));
     }
     else if (wanted < 0.75f)
     {
-        while (p.wireCount > 1 && wanted < 0.6f)
+        while (settings[Item::WireCount] && melody > 1 && p.wireCount > settings.wires.low && wanted < 0.6f)
         {
-            wanted *= (float) p.wireCount / (float) (p.wireCount - 1);
+            auto last = p.wireCount - 1;
+            while (! isMelody (last))
+                --last;
+            std::copy (p.wires.begin() + last + 1, p.wires.begin() + p.wireCount, p.wires.begin() + last);
+            wanted *= (float) melody / (float) (melody - 1);
+            --melody;
             --p.wireCount;
         }
         for (int w = 0; w < p.wireCount; ++w)
-            p.wires[(size_t) w].chance = std::max (0.1f, p.wires[(size_t) w].chance * std::min (1.0f, wanted));
+            if (isMelody (w) && settings[Item::Chance])
+                p.wires[(size_t) w].chance = std::max (0.1f, p.wires[(size_t) w].chance * std::min (1.0f, wanted));
     }
 }
 
@@ -293,10 +364,10 @@ void walk (std::array<float, countSteps + 1>& out, const Swing& swing, double ra
 {
     const auto& lfo = swing.lfo;
     if (swing.isPlain())
-        return walk (out, lfo.wave, lfo.amp, rate, from);
+        return walk (out, lfo.wave, swing.amp, rate, from);
     constexpr auto count = countSteps + 1;
     std::array<float, count> cycles, bent;
-    const auto start = (float) from, step = (float) rate, fm = lfo.fm, am = lfo.am, amp = lfo.amp;
+    const auto start = (float) from, step = (float) rate, fm = lfo.fm, am = lfo.am, amp = swing.amp;
     for (int i = 0; i < count; ++i)
         cycles[(size_t) i] = start + step * (float) i;
     bent = cycles;
@@ -325,17 +396,38 @@ void walk (std::array<float, countSteps + 1>& out, const Swing& swing, double ra
 
 float notesPerBar (const Patch& p)
 {
-    std::array<float, countSteps + 1> x, y, side;
+    std::array<float, countSteps + 1> x, y, side, along, across;
     auto total = 0.0f;
+    const auto anyMelody = p.has (Part::Melody);
+    if (p.spin != 0)
+        for (int i = 0; i <= countSteps; ++i)
+        {
+            const Turn turn (turnsPerBeat (p.spin) * i / 12.0);
+            along[(size_t) i] = (float) turn.along;
+            across[(size_t) i] = (float) turn.across;
+        }
     for (int n = 0; n < p.nodeCount; ++n)
     {
         if (p.nodes[(size_t) n].muted)
             continue;
-        walk (x, Swing (p.x, 0, n), nodeRate (p.x, n, 1.0, 120.0) / 12.0, n * phaseCycles (p.x.phase));
-        walk (y, Swing (p.y, 1, n), nodeRate (p.y, n, 1.0, 120.0) / 12.0, n * phaseCycles (p.y.phase) + 0.25);
+        const auto group = p.groupOf (n);
+        const auto rateX = nodeRate (p.x, group, 1.0, 120.0), rateY = nodeRate (p.y, group, 1.0, 120.0);
+        const auto reach = p.reach (n);
+        const auto lag = p.lag (n);
+        walk (x, Swing (p.x, 0, group, reach), rateX / 12.0, group * phaseCycles (p.x.phase) - lag * rateX);
+        walk (y, Swing (p.y, 1, group, reach), rateY / 12.0, group * phaseCycles (p.y.phase) + 0.25 - lag * rateY);
+        if (p.spin != 0)
+            for (int i = 0; i <= countSteps; ++i)
+            {
+                const auto fromX = x[(size_t) i], fromY = y[(size_t) i];
+                x[(size_t) i] = fromX * along[(size_t) i] + fromY * across[(size_t) i];
+                y[(size_t) i] = fromY * along[(size_t) i] - fromX * across[(size_t) i];
+            }
         for (int w = 0; w < p.wireCount; ++w)
         {
             const auto& wire = p.wires[(size_t) w];
+            if (anyMelody && wire.part != Part::Melody)
+                continue;
             const auto dx = wire.loudX - wire.softX, dy = wire.loudY - wire.softY;
             const auto offset = dy * wire.softX - dx * wire.softY;
             for (int i = 0; i <= countSteps; ++i)
@@ -361,8 +453,8 @@ float notesPerBar (const Patch& p)
                     const auto t = before / (before - after);
                     const auto px = x[(size_t) i] + t * (x[(size_t) i + 1] - x[(size_t) i]) - wire.softX;
                     const auto py = y[(size_t) i] + t * (y[(size_t) i + 1] - y[(size_t) i]) - wire.softY;
-                    const auto along = px * dx + py * dy;
-                    if (along >= 0.0f && along <= dx * dx + dy * dy)
+                    const auto place = px * dx + py * dy;
+                    if (place >= 0.0f && place <= dx * dx + dy * dy)
                         total += wire.chance;
                 }
             }
@@ -371,7 +463,31 @@ float notesPerBar (const Patch& p)
     return total / (float) countBars;
 }
 
-Patch makeRoll (int number, const Patch& base, const Locks& locks, const Density& density)
+RollSettings tidied (RollSettings s)
+{
+    const auto tidy = [] (RollSettings::Range& r, int lowest, int highest, int apart)
+    {
+        r.low = std::clamp (r.low, lowest, highest - apart);
+        r.high = std::clamp (r.high, r.low + apart, highest);
+    };
+    tidy (s.nodes, 1, maxNodes, 0);
+    tidy (s.wires, 1, maxWires, 0);
+    tidy (s.octaves, -octavesEitherWay, octavesEitherWay, 1);
+    tidy (s.voices, fewestVoices, mostVoices, 0);
+    s.bend = std::clamp (s.bend, 0, 2);
+    s.wireLength = std::clamp (s.wireLength, 0, 2);
+    s.source = std::clamp (s.source, 0, 2);
+    for (auto* o : { &s.spin, &s.bunches, &s.chords, &s.bass })
+        *o = (Often) std::clamp ((int) *o, 0, 2);
+    const RollSettings usual; // something has to be allowed
+    if (std::none_of (s.waves.begin(), s.waves.end(), [] (bool on) { return on; }))
+        s.waves = usual.waves;
+    if (std::none_of (s.lasts.begin(), s.lasts.end(), [] (bool on) { return on; }))
+        s.lasts = usual.lasts;
+    return s;
+}
+
+Patch makeRoll (int number, const Patch& base, const Locks& locks, const Density& density, const RollSettings& settings)
 {
     const auto least = (float) std::min (density.least, density.most), most = (float) std::max (density.least, density.most);
     const auto middle = std::sqrt (least * most);
@@ -393,16 +509,21 @@ Patch makeRoll (int number, const Patch& base, const Locks& locks, const Density
         Rng r (hashOf ((uint64_t) number, (uint64_t) attempt, 0xfd17));
         auto p = from;
         p.number = number;
-        const auto recipe = (Recipe) r.range (0, numRecipes - 1);
         if (! locks[Section::Motion])
-            rollMotion (p, recipe, r);
+        {
+            rollMotion (p, settings, r);
+            keepMotion (p, base, settings);
+        }
         if (! locks[Section::Wires])
-            rollWires (p, oneIn (r, 4) ? (Recipe) r.range (0, numRecipes - 1) : recipe, r);
+            rollWires (p, base, settings, r);
+        Rng pitches (hashOf ((uint64_t) number, 3, 0x9179)), chords (hashOf ((uint64_t) number, 4, 0x9179)); // the same whatever the attempt
         if (! locks[Section::Pitch])
         {
-            Rng pitches (hashOf ((uint64_t) number, 0, 0x9179)); // the same whatever the attempt
-            rollPitches (p, pitches);
+            rollPitches (p, settings, pitches);
+            keepPitches (p, base, settings);
         }
+        if (! locks[Section::Chords])
+            rollChords (p, settings, chords);
         if (locks[Section::Motion] && locks[Section::Wires])
             return p; // nothing left that changes how many notes there are
         for (int tries = 0; tries < 4; ++tries)
@@ -417,13 +538,13 @@ Patch makeRoll (int number, const Patch& base, const Locks& locks, const Density
                 best = p;
             }
             if (tries < 3)
-                adjust (p, locks, middle / std::max (0.1f, notes), r);
+                adjust (p, base, locks, settings, middle / std::max (0.1f, notes), r);
         }
     }
     return best;
 }
 
-Patch rollSection (int number, const Patch& base, Section section, const Locks& locks, const Density& density)
+Patch rollSection (int number, const Patch& base, Section section, const Locks& locks, const Density& density, const RollSettings& settings)
 {
     Locks others;
     others.on.fill (true);
@@ -431,21 +552,33 @@ Patch rollSection (int number, const Patch& base, Section section, const Locks& 
     if (section == Section::Pitch)
         for (const auto s : { Section::Pitch, Section::Scale, Section::Root })
             others.on[(size_t) s] = locks[s];
-    return makeRoll (number, base, others, density);
+    auto from = base;
+    if (section == Section::Chords && ! hasBacking (base) && ! locks[Section::Wires] && settings[Item::Parts] && settings[Item::WireCount])
+    {
+        Rng r (hashOf ((uint64_t) number, 5, 0x9179));
+        for (const auto& [part, often] : { std::pair { Part::Bass, settings.bass }, std::pair { Part::Chord, settings.chords } })
+            if (often != Often::Never && from.wireCount < maxWires)
+                from.wires[(size_t) from.wireCount++] = backingWire (r, part);
+    }
+    return makeRoll (number, from, others, density, settings);
 }
 
-NoteControls rollNotes (int number)
+NoteControls rollNotes (int number, const NoteControls& base, const RollSettings& settings)
 {
     Rng r (hashOf ((uint64_t) number, 2, 0x9179));
     NoteControls c;
-    const int grids[] { 3, 3, 4, 5, 5, 5, 5, 6, 7, 7 }; // mostly eighths and sixteenths
+    const int grids[] { 0, 0, 3, 3, 4, 5, 5, 5, 5, 6 }; // mostly eighths and sixteenths, or none at all
     c[NoteControl::Quantize] = (float) grids[r.range (0, 9)];
-    c[NoteControl::Strength] = r.range (0, 2) == 0 ? 0.5f + 0.5f * r.uniform() : 1.0f;
-    c[NoteControl::Length] = (float) r.range (1, 8);
+    c[NoteControl::Strength] = r.range (0, 2) == 0 ? 1.0f : 0.4f + 0.6f * r.uniform(); // most lean on the grid without sitting on it
+    const int lengths[] { 5, 6, 7, 7, 8, 8, 9, 9, 10 }; // long enough to ring into each other
+    c[NoteControl::Length] = (float) lengths[r.range (0, 8)];
     c[NoteControl::Motion] = r.range (0, 1) == 0 ? r.uniform() : 0.0f;
     const auto low = r.range (15, 75);
     c[NoteControl::VelocityMin] = (float) low;
     c[NoteControl::VelocityMax] = (float) r.range (std::min (120, low + 25), 127);
+    for (size_t i = 0; i < c.value.size(); ++i)
+        if (! settings.changes[(size_t) Item::Quantize + i])
+            c.value[i] = base.value[i];
     return c;
 }
 

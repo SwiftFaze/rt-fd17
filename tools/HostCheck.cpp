@@ -226,7 +226,7 @@ void checkEdits()
     {
         processor.edit ([&] (fd17::Patch& p)
         {
-            switch (rng.range (0, 6))
+            switch (rng.range (0, 9))
             {
                 case 0: fd17::addWire (p, rng.bipolar(), rng.bipolar()); break;
                 case 1: fd17::removeWire (p, rng.range (0, 7)); break;
@@ -234,6 +234,10 @@ void checkEdits()
                 case 3: p.x.freq = rng.uniform(); break;
                 case 4: p.scale = rng.range (0, 11); break;
                 case 5: p.nodes[(size_t) rng.range (0, 11)].muted = rng.range (0, 1) == 1; break;
+                case 6: p.spin = rng.range (-fd17::fastestSpin, fd17::fastestSpin); break;
+                case 7: if (p.wireCount > 0) p.wires[(size_t) rng.range (0, p.wireCount - 1)].part = (fd17::Part) rng.range (0, 2); break;
+                case 8: p.harmony = { rng.range (1, 8), { rng.range (0, 6), 3, 1, rng.range (0, 6), 2, 0, 5, 1 }, rng.range (0, 3), rng.range (2, 5), rng.range (0, 1) == 1,
+                                      rng.range (0, 2), rng.range (0, 2), 0.05f + 0.9f * rng.uniform(), 0.9f, rng.range (0, 2), rng.uniform() }; break;
                 default: p.y.sync = ! p.y.sync; break;
             }
         });
@@ -243,8 +247,13 @@ void checkEdits()
     host.play (2);
     check (host.count (true) > 50 && host.nothingSounding(), "3,000 edits while playing leave nothing sounding");
 
-    const auto patch = processor.shownPatch();
-    check (fd17::patchFromXml (*fd17::toXml (patch)) == patch, "a patch comes back from XML the same");
+    auto same = true;
+    for (int n = 0; n < 200; ++n)
+    {
+        const auto patch = n == 0 ? processor.shownPatch() : fd17::makeRoll (n, fd17::startingPatch(), {}, {});
+        same = same && fd17::patchFromXml (*fd17::toXml (patch)) == patch;
+    }
+    check (same, "200 patches come back from XML the same");
 }
 
 void runMessages (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }
@@ -304,6 +313,7 @@ void checkRolls (const juce::File& scratch)
     processor.setLocked (Section::Motion, true);
     processor.setLocked (Section::Pitch, true);
     processor.setLocked (Section::Notes, true);
+    processor.setLocked (Section::Chords, true);
     const auto before = processor.shownPatch();
     const auto notesBefore = processor.shownNotes();
     processor.roll();
@@ -313,7 +323,7 @@ void checkRolls (const juce::File& scratch)
     check (! (processor.shownNotes() == notesBefore), "with only NOTES open, Random rolls those");
     processor.goBack();
     check (processor.shownNotes() == notesBefore && processor.shownPatch() == before, "and Back brings the old ones back");
-    for (const auto s : { Section::Wires, Section::Motion, Section::Pitch })
+    for (const auto s : { Section::Wires, Section::Motion, Section::Pitch, Section::Chords })
         processor.setLocked (s, false);
 
     {
@@ -609,6 +619,60 @@ void checkWindow (const juce::File& folder, const juce::File& scratch)
         screenshot (*editor, folder.getChildFile ("ui-bypassed.png"));
     }
 
+    // The settings page: a change is kept by the project, and new copies start with it.
+    {
+        panel.setLight (false);
+        panel.showSettings (true);
+        screenshot (*editor, folder.getChildFile ("ui-settings.png"));
+        fd17::SettingsPage* page = nullptr;
+        for (auto* c : panel.getChildren())
+            page = page != nullptr ? page : dynamic_cast<fd17::SettingsPage*> (c);
+        juce::StringArray silent, outside;
+        for (auto* c : page->getChildren())
+        {
+            const auto* tip = dynamic_cast<juce::TooltipClient*> (c);
+            if (tip == nullptr || const_cast<juce::TooltipClient*> (tip)->getTooltip().isEmpty())
+                silent.add (c->getTitle());
+            if (auto* hit = page->getComponentAt (c->getBounds().getCentre()); ! page->getLocalBounds().contains (c->getBounds()) || (hit != c && ! c->isParentOf (hit)))
+                outside.add (c->getName() + c->getTitle());
+            if (auto* choice = dynamic_cast<fd17::Segments*> (c); choice != nullptr && choice->getTitle() == "Bass")
+                choice->onPick (0);
+            else if (choice != nullptr && choice->getTitle() == "Chords")
+                choice->onPick (2);
+        }
+        check (silent.isEmpty() && outside.isEmpty(), "every setting has a tooltip and can be reached " + silent.joinIntoString (", ") + outside.joinIntoString (", "));
+        check (processor.rollSettings().bass == fd17::Often::Never, "a setting is taken at once");
+        processor.setLocked (fd17::Section::Wires, false);
+        processor.roll();
+        check (! processor.shownPatch().has (fd17::Part::Bass) && processor.shownPatch().has (fd17::Part::Chord), "and Random keeps to it");
+        {
+            const auto length = [&] { return processor.shownNotes()[fd17::NoteControl::Strength]; };
+            for (auto* c : page->getChildren()) // the only one called Strength is NOTES'
+                if (auto* b = dynamic_cast<fd17::OutlineButton*> (c); b != nullptr && (b->getName() == "Strength" || b->getName() == "Scale"))
+                {
+                    b->setToggleState (b->getName() == "Scale", juce::dontSendNotification);
+                    b->onClick();
+                }
+            const auto was = length();
+            auto kept = true;
+            for (int i = 0; i < 12; ++i)
+            {
+                processor.roll();
+                kept = kept && length() == was;
+            }
+            check (kept && ! processor.locks()[fd17::Section::Scale], "a switched off control stays put through Random, and Scale goes by its lock");
+        }
+        check (Processor (scratch).rollSettings() == processor.rollSettings(), "a new copy starts with the same settings");
+        juce::MemoryBlock saved;
+        processor.getStateInformation (saved);
+        processor.setRollSettings ({});
+        Processor reopened (scratch);
+        reopened.setStateInformation (saved.getData(), (int) saved.getSize());
+        check (reopened.rollSettings().bass == fd17::Often::Never, "and a project keeps its own");
+        panel.showSettings (false);
+        panel.refresh();
+    }
+
     // Every control says what it is, in a few words, and none overlaps another.
     juce::StringArray missing, longOnes, covered;
     for (auto* c : panel.getChildren())
@@ -621,7 +685,7 @@ void checkWindow (const juce::File& folder, const juce::File& scratch)
             else if (juce::StringArray::fromTokens (text, " ", "").size() > 7)
                 longOnes.add (text);
         }
-        if (c->isVisible() && dynamic_cast<fd17::SwitchedOff*> (c) == nullptr && dynamic_cast<fd17::WirePane*> (c) == nullptr)
+        if (c->isVisible() && dynamic_cast<fd17::SwitchedOff*> (c) == nullptr && dynamic_cast<fd17::WirePane*> (c) == nullptr && dynamic_cast<fd17::ChordPane*> (c) == nullptr)
             if (auto* hit = panel.getComponentAt (c->getBounds().getCentre()); hit != c && ! c->isParentOf (hit))
                 covered.add (c->getName() + c->getTitle());
     }

@@ -32,6 +32,12 @@ juce::String variationText (float);
 juce::String percentText (float);
 juce::String semitoneText (int);
 juce::String stretchText (float);
+juce::String spinText (int);
+juce::String chordLengthText (int lasts);
+juce::String chordName (const Patch&, int degree, int root); // the note it's built on, like "D#"
+
+std::unique_ptr<juce::XmlElement> toXml (const RollSettings&);
+RollSettings rollSettingsFromXml (const juce::XmlElement*); // the usual ones for none
 
 std::unique_ptr<juce::XmlElement> toXml (const Patch&);
 Patch patchFromXml (const juce::XmlElement&); // anything out of range is brought back into it

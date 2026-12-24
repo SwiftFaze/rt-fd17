@@ -57,6 +57,40 @@ void Engine::wait (const Waiting& w)
     waiting[(size_t) i] = w;
 }
 
+void Engine::show (const Hit& h)
+{
+    if (numPlucked < maxHits)
+        plucked[(size_t) numPlucked++] = h;
+}
+
+// Known as soon as the node is in, since its way is, so every note starts with its end set
+// and none can be left hanging. Looks ahead in steps too short for it to go out and back.
+double Engine::leaves (const Patch& patch, int node, const Wire& wire, double entered) const
+{
+    const auto half = (double) wire.half(), middle = (double) wire.middle();
+    if (half <= 0.0)
+        return entered;
+    const auto upright = wire.isUpright();
+    const auto isInside = [&] (double beat)
+    {
+        const auto at = motion.at (patch, node, beat);
+        return std::abs ((upright ? at.x : at.y) - middle) <= half;
+    };
+    const auto step = std::clamp (1.0 / (32.0 * std::max (1.0e-6, motion.quickest (node))), 1.0 / ticksPerBeat, 0.25);
+    for (auto in = entered; in < entered + longestInside; in += step)
+        if (! isInside (in + step))
+        {
+            auto gone = in + step;
+            for (int i = 0; i < 10; ++i)
+            {
+                const auto between = 0.5 * (in + gone);
+                (isInside (between) ? in : gone) = between;
+            }
+            return gone;
+        }
+    return entered + longestInside;
+}
+
 // The node closest to a wire of this part, which stands in for one that has hit it.
 int Engine::nearestNode (const Patch& patch, Part part, double beat) const
 {
@@ -90,8 +124,7 @@ void Engine::strike (int64_t index, double start, double beatsPerSample, const S
     for (const auto part : { Part::Chord, Part::Bass }) // the bass goes with the chord
     {
         auto& pluck = plucks[(size_t) part];
-        const auto strikes = strikesPerChord[(size_t) (part == Part::Bass ? h.bassStrikes : h.chordStrikes)];
-        const auto apart = (int64_t) (chordBeats[(size_t) h.lasts] * ticksPerBeat) / strikes;
+        const auto apart = (int64_t) (strikeBeats (h, part) * ticksPerBeat);
         const auto since = ((index % apart) + apart) % apart;
         if (isOpening && anyNode && patch.has (part))
         {
@@ -103,10 +136,9 @@ void Engine::strike (int64_t index, double start, double beatsPerSample, const S
         }
         else if (since > 0)
             continue;
-        if (! std::exchange (pluck.on, false))
+        if (! std::exchange (pluck.on, false) && (beat >= pluck.until || ! patch.has (part)))
             continue;
-        const auto hold = (part == Part::Bass ? h.bassHold : h.chordHold) * std::min (1.0, std::exp2 ((double) pluck.stretch));
-        const auto beats = (double) (apart - since) / ticksPerBeat * hold;
+        const auto beats = (double) (apart - since) / ticksPerBeat * strikeHold (h, part, pluck.stretch);
         Waiting w;
         w.due = std::max<int64_t> (0, sampleAt (beat - start, beatsPerSample));
         w.node = pluck.node;
@@ -204,15 +236,18 @@ void Engine::tick (int64_t index, double start, double beatsPerSample, const Tra
             {
                 Rng rng (hashOf ((uint64_t) (patch.number + 1), (uint64_t) (w * 16 + n), (uint64_t) (index + chanceShift)));
                 if (rng.uniform() >= wire.chance)
+                {
+                    show ({ n, w, (float) hit.where, hit.forward, true });
                     continue;
+                }
             }
 
+            const auto left = leaves (patch, n, wire, when);
             const auto velocity = std::clamp ((int) std::lround (low + (high - low) * hit.where), 1, 127);
             if (wire.part != Part::Melody)
             {
-                plucks[(size_t) wire.part] = { true, n, velocity, wire.pitch, wire.stretch };
-                if (numPlucked < maxHits)
-                    plucked[(size_t) numPlucked++] = { n, w, (float) hit.where };
+                plucks[(size_t) wire.part] = { true, n, velocity, wire.pitch, wire.stretch, left };
+                show ({ n, w, (float) hit.where, hit.forward, false, (float) (left - when), (float) (strikeBeats (patch.harmony, wire.part) * strikeHold (patch.harmony, wire.part, wire.stretch)) });
                 continue;
             }
 
@@ -238,12 +273,11 @@ void Engine::tick (int64_t index, double start, double beatsPerSample, const Tra
                 lastStep[(size_t) n] = line;
                 sounds += delay;
             }
-            if (numPlucked < maxHits)
-                plucked[(size_t) numPlucked++] = { n, w, (float) hit.where };
-
             const auto speed = std::hypot (b.x - a.x, b.y - a.y) * ticksPerBeat;
             const auto byMotion = std::pow (std::clamp (usualSpeed / std::max (speed, 1.0e-6), 0.25, 4.0), (double) settings.motion);
-            const auto beats = settings.length * std::exp2 ((double) wire.stretch) * byMotion;
+            const auto rings = settings.length * std::exp2 ((double) wire.stretch) * byMotion;
+            const auto beats = std::min (longestNote, std::max (0.0, left - sounds) + rings); // Quantize may start it after the node has gone
+            show ({ n, w, (float) hit.where, hit.forward, false, (float) (left - when), (float) rings });
             const auto follow = patch.isSolo (n) ? patch.harmony.follow : 0.0f; // a bunch is a chord already
             const auto follows = follow > 0.0f && Rng (hashOf ((uint64_t) (patch.number + 1), (uint64_t) (w * 16 + n), (uint64_t) (index + chanceShift) ^ 0xf0110)).uniform() < follow;
             wait ({ std::max<int64_t> (0, sampleAt (sounds - start, beatsPerSample)), n, velocity, node.step, wire.pitch,

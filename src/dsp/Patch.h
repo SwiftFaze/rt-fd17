@@ -1,6 +1,6 @@
 #pragma once
 
-// A sound: how the nodes move, the wires they pluck and the pitches they carry. What a
+// A sound: how the nodes move, the rails they pluck and the pitches they carry. What a
 // catalogue number stands for. The NOTES controls aren't part of it.
 
 #include "Harmony.h"
@@ -15,6 +15,7 @@ namespace fd17
 
 inline constexpr int maxNodes = 12, maxWires = 8;
 inline constexpr float shortestWire = 0.05f; // the field is 2 by 2
+inline constexpr float widestRail = 0.8f;
 
 enum class Wave { Sine, Triangle, Random };
 
@@ -56,6 +57,9 @@ inline constexpr int numParts = 3;
 
 enum class Direction { Both, Forward, Backward }; // Forward: hit from the right of soft-to-loud
 
+// What a node plucks. One made today is a rail: upright or level, from edge to edge, and as
+// wide as it likes. A note starts when a node enters a rail and lets go after it leaves.
+// Older projects have wires: thin, at any angle and of any length.
 struct Wire
 {
     float softX = 0.0f, softY = -0.8f, loudX = 0.0f, loudY = 0.8f; // the field is -1 to 1, up is positive
@@ -64,14 +68,31 @@ struct Wire
     float stretch = 0.0f;  // length as a power of two, -2 to 2
     Direction direction = Direction::Both;
     Part part = Part::Melody;
+    float width = 0.0f;    // of a rail: 0 is a plain line, struck and let go at once
 
+    bool isUpright() const { return softX == loudX && softY == -1.0f && loudY == 1.0f; } // a rail, loud at the top
+    bool isLevel() const { return softY == loudY && softX == 1.0f && loudX == -1.0f; }   // a rail, loud at the left
+    bool isRail() const { return isUpright() || isLevel(); }
+    float middle() const { return isLevel() ? softY : softX; } // of a rail
+    float half() const { return isRail() ? width * 0.5f : 0.0f; }
     float length() const { return std::hypot (loudX - softX, loudY - softY); }
     bool operator== (const Wire& o) const
     {
         return softX == o.softX && softY == o.softY && loudX == o.loudX && loudY == o.loudY && pitch == o.pitch
-            && chance == o.chance && stretch == o.stretch && direction == o.direction && part == o.part;
+            && chance == o.chance && stretch == o.stretch && direction == o.direction && part == o.part && width == o.width;
     }
 };
+
+// Makes a wire a rail with its middle there, or as near as its width allows.
+inline void placeRail (Wire& w, bool upright, float middle)
+{
+    const auto furthest = 1.0f - w.width * 0.5f;
+    middle = std::clamp (middle, -furthest, furthest);
+    w.softX = upright ? middle : 1.0f;
+    w.loudX = upright ? middle : -1.0f;
+    w.softY = upright ? -1.0f : middle;
+    w.loudY = upright ? 1.0f : middle;
+}
 
 // Turning the whole field round its middle. How many beats a turn takes is one of cycleBeats.
 inline constexpr int fastestSpin = 11;
@@ -121,7 +142,7 @@ struct Patch
     bool operator!= (const Patch& o) const { return ! (*this == o); }
 };
 
-// Eight nodes and two upright wires, close to NOD-E.
+// Eight nodes and two upright rails, close to NOD-E.
 inline Patch startingPatch()
 {
     Patch p;
@@ -133,16 +154,17 @@ inline Patch startingPatch()
     for (int i = 0; i < maxNodes; ++i)
         p.nodes[(size_t) i].step = steps[i];
     p.wireCount = 2;
-    p.wires[0].softX = p.wires[0].loudX = -0.55f;
-    p.wires[1].softX = p.wires[1].loudX = 0.55f;
+    p.wires[0].width = 0.24f;
+    p.wires[1].width = 0.08f;
     p.wires[1].pitch = 12;
-    for (int w = 0; w < 2; ++w)
-    {
-        p.wires[(size_t) w].softY = -0.95f;
-        p.wires[(size_t) w].loudY = 0.95f;
-    }
+    placeRail (p.wires[0], true, -0.55f);
+    placeRail (p.wires[1], true, 0.55f);
     return p;
 }
+
+// Beats between the strikes of the chord or the bass, and how much of that one is held.
+inline double strikeBeats (const Harmony& h, Part part) { return chordBeats[(size_t) h.lasts] / strikesPerChord[(size_t) (part == Part::Bass ? h.bassStrikes : h.chordStrikes)]; }
+inline double strikeHold (const Harmony& h, Part part, float stretch) { return (part == Part::Bass ? h.bassHold : h.chordHold) * std::min (1.0, std::exp2 ((double) stretch)); }
 
 // The global controls that shape notes.
 struct Settings

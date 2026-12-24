@@ -57,7 +57,7 @@ private:
     Range nodes, wires, octaves, voices;
     std::array<OutlineButton, 3> waves;
     std::array<OutlineButton, chordBeats.size()> lasts;
-    Segments bend, spin, bunches, wireLength, chords, bass, source;
+    Segments bend, spin, bunches, railWidth, chords, bass, source;
     std::vector<std::unique_ptr<Change>> changes;
     OutlineButton defaults;
 };

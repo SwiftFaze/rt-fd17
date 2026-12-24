@@ -72,6 +72,15 @@ void Library::setLightTheme (bool light)
     save (settingsFile, *file);
 }
 
+bool Library::chordsOpen() const { return load (settingsFile)->getBoolAttribute ("chordsOpen"); }
+
+void Library::setChordsOpen (bool open)
+{
+    const auto file = load (settingsFile);
+    file->setAttribute ("chordsOpen", open);
+    save (settingsFile, *file);
+}
+
 RollSettings Library::rollSettings() const { return rollSettingsFromXml (load (settingsFile)->getChildByName ("Random")); }
 
 void Library::setRollSettings (const RollSettings& settings)

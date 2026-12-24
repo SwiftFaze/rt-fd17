@@ -80,11 +80,12 @@ public:
     Field field;
     HistoryStrip& strip() { return history; }
     void showSettings (bool);
+    void showChords (bool); // the whole shelf, or one line of it
 
 private:
     void timerCallback() override { refresh(); }
 
-    // The roll: the obi's reel, the number rolling like an odometer and the wires drawing
+    // The roll: the obi's reel, the number rolling like an odometer and the rails drawing
     // themselves in. It starts when the roll lands.
     static constexpr double rollLength = 700.0;
     void roll();
@@ -107,7 +108,7 @@ private:
         juce::String what;
         IconButton dice, lock;
     };
-    std::array<SectionButtons, numDice> sections { SectionButtons { "motion" }, SectionButtons { "wires" }, SectionButtons { "pitches" }, SectionButtons { "notes" }, SectionButtons { "chords" } };
+    std::array<SectionButtons, numDice> sections { SectionButtons { "motion" }, SectionButtons { "rails" }, SectionButtons { "pitches" }, SectionButtons { "notes" }, SectionButtons { "chords" } };
     void showFavourites();
     void showScales();
     void showRoots();
@@ -134,6 +135,9 @@ private:
     LfoPane x, y;
     PatchDial spin, nodes, bunch, solo, loose;
     ChordPane chords;
+    ChordLine chordLine;
+    IconButton fold;
+    bool chordsOpen = false;
     DensityDial fewest, most;
     Segments landing;
     HistoryStrip history;

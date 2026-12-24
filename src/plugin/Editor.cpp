@@ -10,18 +10,21 @@ constexpr int buttonSize = 28, smallButton = 20;
 constexpr int headHeight = 56;
 constexpr int contentLeft = obiWidth + pad, contentWidth = Panel::width - contentLeft - pad;
 constexpr int columnWidth = 400, columnLeft = contentLeft + contentWidth - columnWidth;
-constexpr int fieldHeight = 490;
-constexpr int shelfTop = headHeight + fieldHeight + gap, shelfHeight = 118;
-constexpr int chordsTop = shelfTop + shelfHeight + gap, chordsHeight = 100;
 constexpr int historyHeight = 120, historyTop = Panel::height - historyHeight;
 
+// Folded, CHORDS leaves its room to the field and to PITCH.
 struct Shelves
 {
-    juce::Rectangle<int> pitch { columnLeft, headHeight, columnWidth, 230 };
-    juce::Rectangle<int> wires { columnLeft, headHeight + 238, columnWidth, 122 };
-    juce::Rectangle<int> notes { columnLeft, headHeight + 368, columnWidth, 122 };
-    juce::Rectangle<int> motion { contentLeft, shelfTop, contentWidth, shelfHeight };
-    juce::Rectangle<int> chords { contentLeft, chordsTop, contentWidth, chordsHeight };
+    explicit Shelves (bool chordsOpen)
+        : chordsHeight (chordsOpen ? 100 : 28), fieldHeight (historyTop - gap - chordsHeight - gap - motionHeight - gap - headHeight) {}
+    static constexpr int motionHeight = 118, wiresHeight = 194, notesHeight = 122;
+    int chordsHeight, fieldHeight;
+    juce::Rectangle<int> column { columnLeft, headHeight, columnWidth, fieldHeight };
+    juce::Rectangle<int> notes = column.removeFromBottom (notesHeight);
+    juce::Rectangle<int> wires = column.withTrimmedBottom (gap).removeFromBottom (wiresHeight);
+    juce::Rectangle<int> pitch = column.withTrimmedBottom (gap + wiresHeight + gap);
+    juce::Rectangle<int> motion { contentLeft, headHeight + fieldHeight + gap, contentWidth, motionHeight };
+    juce::Rectangle<int> chords { contentLeft, motion.getBottom() + gap, contentWidth, chordsHeight };
 };
 
 // Right of the shelf's name, with a margin all round.
@@ -38,11 +41,11 @@ juce::Image makeGrain()
     return image;
 }
 
-// "FD 0427   8 nodes, 3 wires, Dorian"
+// "FD 0427   8 nodes, 3 rails, Dorian"
 juce::String describe (const Patch& p)
 {
     return catalogueNumber (p.number) + "   " + juce::String (p.nodeCount) + (p.nodeCount == 1 ? " node, " : " nodes, ")
-         + juce::String (p.wireCount) + (p.wireCount == 1 ? " wire, " : " wires, ") + scales[(size_t) p.scale].name;
+         + juce::String (p.wireCount) + (p.wireCount == 1 ? " rail, " : " rails, ") + scales[(size_t) p.scale].name;
 }
 }
 
@@ -225,7 +228,7 @@ Panel::Panel (Processor& p)
             [] (Patch& patch, double v) { patch.solo = juce::roundToInt (v); }, [] (const Patch& patch) { return juce::String (patch.solo); }),
       loose (p, "Loose", 0.0, 1.0, 0.0, 0.3, [] (const Patch& patch) { return patch.loose; },
              [] (Patch& patch, double v) { patch.loose = (float) v; }, [] (const Patch& patch) { return percentText (patch.loose); }),
-      chords (p), fewest (p, false), most (p, true), landing ({ "Now", "Beat", "Bar" }, "When a roll lands"),
+      chords (p), fold (Icon::Down, "Open the chords"), chordsOpen (p.library.chordsOpen()), fewest (p, false), most (p, true), landing ({ "Now", "Beat", "Bar" }, "When a roll lands"),
       history (p), dragOut (history), settingsPage (p)
 {
     setLookAndFeel (&look);
@@ -254,6 +257,10 @@ Panel::Panel (Processor& p)
     settingsPage.onClose = [this] { showSettings (false); };
     landing.setTooltip ("When a roll takes over");
     landing.onPick = [this] (int i) { processor.setLanding ((Landing) i); };
+    addAndMakeVisible (chordLine);
+    addAndMakeVisible (fold);
+    fold.onClick = [this] { showChords (! chordsOpen); };
+    chordLine.onClick = [this] { showChords (true); };
     for (int i = 0; i < numDice; ++i)
     {
         auto& buttons = sections[(size_t) i];
@@ -276,8 +283,8 @@ Panel::Panel (Processor& p)
     strength.setTooltip ("How close to the grid");
     length.setTooltip ("Note length");
     motion.setTooltip ("Slow hits last longer");
-    velocityMin.setTooltip ("Velocity at a wire's thin end");
-    velocityMax.setTooltip ("Velocity at a wire's thick end");
+    velocityMin.setTooltip ("Velocity at a rail's quiet end");
+    velocityMax.setTooltip ("Velocity at a rail's loud end");
     nodes.setTooltip ("How many nodes");
     bunch.setTooltip ("Nodes that travel together as a chord");
     solo.setTooltip ("First nodes left alone, for melody");
@@ -289,6 +296,7 @@ Panel::Panel (Processor& p)
     addChildComponent (switchedOff);
     addChildComponent (settingsPage);
     setSize (width, height);
+    showChords (chordsOpen);
     setLight (processor.library.lightTheme());
     refresh();
     startTimerHz (30);
@@ -307,7 +315,7 @@ void Panel::refresh()
         if (patch.number != shown.patch.number)
         {
             repaint (contentLeft, 0, 420, headHeight);
-            field.pick (-1); // the wire that was picked is gone
+            field.pick (-1); // the rail that was picked is gone
         }
         shown = now;
         shownIsFavourite = processor.library.isFavourite (shown);
@@ -347,6 +355,7 @@ void Panel::refresh()
         d->setAlpha (patch.bunch > 1 ? 1.0f : 0.4f);
     settingsPage.refresh();
     chords.refresh (patch, transposed >= 0 ? transposed : patch.root, processor.display().active);
+    chordLine.refresh (patch, transposed >= 0 ? transposed : patch.root);
     scale.setButtonText (scales[(size_t) patch.scale].name);
     // A note held from a clip shows beside the root it stands in for.
     root.setButtonText (transposed >= 0 && transposed != patch.root ? noteName (patch.root) + " > " + noteName (transposed) : noteName (patch.root));
@@ -399,12 +408,12 @@ void Panel::paint (juce::Graphics& g)
             at += w;
         }
     }
-    const Shelves s;
+    const Shelves s (chordsOpen);
     drawRail (g, p, s.pitch, "PITCH");
-    drawRail (g, p, s.wires, "WIRES");
+    drawRail (g, p, s.wires, "RAILS");
     drawRail (g, p, s.notes, "NOTES");
     drawRail (g, p, s.motion, "MOTION");
-    drawRail (g, p, s.chords, "CHORDS");
+    drawRail (g, p, s.chords, chordsOpen ? "CHORDS" : ""); // its line has the name
     // The foot runs from the obi to the edge, like RT-TOIL's deck.
     g.setColour (p.raised);
     g.fillRect (obiWidth, historyTop, width - obiWidth, historyHeight);
@@ -420,7 +429,7 @@ void Panel::paint (juce::Graphics& g)
 
 void Panel::resized()
 {
-    const Shelves s;
+    const Shelves s (chordsOpen);
     obi.setBounds (0, 0, obiWidth, height - chevronHeight);
     chevrons.setBounds (0, height - chevronHeight, obiWidth, chevronHeight);
     auto button = contentLeft + 326;
@@ -440,14 +449,28 @@ void Panel::resized()
     corner (Section::Wires, s.wires);
     corner (Section::Pitch, s.pitch);
     corner (Section::Notes, s.notes);
-    corner (Section::Chords, s.chords);
+    if (chordsOpen)
+    {
+        corner (Section::Chords, s.chords);
+        fold.setBounds (sections[(size_t) Section::Chords].lock.getBounds().translated (0, smallButton + 4));
+    }
+    else
+    {
+        auto line = s.chords.withTrimmedRight (8).withSizeKeepingCentre (contentWidth - 8, smallButton).withX (contentLeft);
+        fold.setBounds (line.removeFromRight (smallButton));
+        line.removeFromRight (6);
+        sections[(size_t) Section::Chords].lock.setBounds (line.removeFromRight (smallButton));
+        line.removeFromRight (2);
+        sections[(size_t) Section::Chords].dice.setBounds (line.removeFromRight (smallButton));
+        chordLine.setBounds (s.chords.withRight (line.getRight() - 8));
+    }
     chords.setBounds (inside (s.chords).withTrimmedRight (2 * smallButton + 10));
     // How Random rolls, after the buttons.
     fewest.setBounds (button + 6, 2, 64, 52);
     most.setBounds (button + 70, 2, 64, 52);
     landing.setBounds (button + 140, (headHeight - buttonSize) / 2, 138, buttonSize);
-    field.setBounds (contentLeft, headHeight, columnLeft - gap - contentLeft, fieldHeight);
-    switchedOff.setBounds (contentLeft, headHeight, contentWidth, chordsTop + chordsHeight - headHeight);
+    field.setBounds (contentLeft, headHeight, columnLeft - gap - contentLeft, s.fieldHeight);
+    switchedOff.setBounds (contentLeft, headHeight, contentWidth, s.chords.getBottom() - headHeight);
     settingsPage.setBounds (contentLeft, headHeight, contentWidth, historyTop - headHeight);
 
     const auto right = contentLeft + contentWidth;
@@ -528,6 +551,19 @@ void Panel::showSettings (bool show)
         settingsPage.setVisible (false);
         grabKeyboardFocus();
     }
+}
+
+void Panel::showChords (bool open)
+{
+    if (open != chordsOpen)
+        processor.library.setChordsOpen (open);
+    chordsOpen = open;
+    chords.setVisible (open);
+    chordLine.setVisible (! open);
+    fold.setIcon (open ? Icon::Up : Icon::Down);
+    fold.setTooltip (open ? "Fold the chords to a line" : "Open the chords");
+    resized();
+    repaint();
 }
 
 void Panel::roll()

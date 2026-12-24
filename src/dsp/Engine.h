@@ -28,9 +28,17 @@ struct NoteEvent
     Part part = Part::Melody;
 };
 
-struct Hit { int node = 0, wire = 0; float where = 0.0f; }; // for the window
+struct Hit // for the window
+{
+    int node = 0, wire = 0;
+    float where = 0.0f;                 // 0 at the soft end, 1 at the loud one
+    bool forward = false;               // the side it came from
+    bool missed = false;                // Chance said no
+    float inside = 0.0f, rings = 0.0f; // beats it stays in the rail, and rings after that
+};
 
 inline constexpr int ticksPerBeat = 192;
+inline constexpr double longestInside = 32.0, longestNote = 64.0; // beats
 inline constexpr double usualSpeed = 0.6; // of a node, in field units a beat: the length Motion leaves alone
 
 class Engine
@@ -75,14 +83,16 @@ private:
         int chord = noChord;  // the one it's part of, when they come from the nodes
     };
     int nearestNode (const Patch&, Part, double beat) const;
+    double leaves (const Patch&, int node, const Wire&, double entered) const; // the beat it goes out of the rail
     int chordOf (const Waiting&, const Patch&) const; // its degree, or noChord
     struct Sounding { bool on = false; int64_t endsIn = 0; int64_t startedAt = -1; int node = 0; Part part = Part::Melody; };
-    struct Plucked { bool on = false; int node = 0, velocity = 0, wirePitch = 0; float stretch = 0.0f; };
+    struct Plucked { bool on = false; int node = 0, velocity = 0, wirePitch = 0; float stretch = 0.0f; double until = -1.0e9; }; // on again while the node is inside
 
     void emit (const NoteEvent&);
     void end (int pitch, int64_t sample);
     void tick (int64_t index, double start, double beatsPerSample, const Transport&, const Settings&, const Patch&);
     void wait (const Waiting&);
+    void show (const Hit&);
     void strike (int64_t index, double start, double beatsPerSample, const Settings&, const Patch&);
     int pitchOf (const Waiting&, const Settings&, const Patch&) const; // or -1 for a voice the chord has lost
     void moveTo (double beat, bool carryOn, const Transport&, const Settings&, const Patch&);

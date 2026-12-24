@@ -25,7 +25,7 @@ enum class Face { Display, Text, Mono };
 juce::Font font (Face, float height, float spacing = 0.0f);
 inline juce::Font labelFont() { return font (Face::Mono, 11.0f, 0.06f); } // always set in capitals
 
-enum class Icon { Dice, Locked, Unlocked, Back, Forward, Star, StarFilled, List, Reset, Cross, Gear, Plus, Minus };
+enum class Icon { Dice, Locked, Unlocked, Back, Forward, Star, StarFilled, List, Reset, Cross, Gear, Plus, Minus, Turn, Up, Down };
 void drawIcon (juce::Graphics&, Icon, juce::Rectangle<float>, juce::Colour);
 
 class Look : public juce::LookAndFeel_V4

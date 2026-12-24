@@ -140,6 +140,8 @@ public:
         turning = turningNow;
     }
 
+    double quickest (int node) const { return std::max ({ rates[0][(size_t) node], rates[1][(size_t) node], std::abs (turning) }); } // cycles a beat
+
     Point at (const Patch& p, int node, double beat) const
     {
         const auto i = (size_t) node;

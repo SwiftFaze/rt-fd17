@@ -154,7 +154,7 @@ TEST (valid, "every roll is a sound the window could have made")
         for (int i = 0; i < p.wireCount; ++i)
         {
             const auto& w = p.wires[(size_t) i];
-            CHECK (w.length() >= 0.29f && w.pitch >= -24 && w.pitch <= 24 && w.chance > 0.0f && w.chance <= 1.0f && std::abs (w.stretch) <= 2.0f);
+            CHECK (w.isRail() && w.width >= 0.0f && w.width <= widestRail && std::abs (w.middle()) + w.half() <= 1.0f + 1.0e-5f && w.pitch >= -24 && w.pitch <= 24 && w.chance > 0.0f && w.chance <= 1.0f && std::abs (w.stretch) <= 2.0f);
             for (const auto v : { w.softX, w.softY, w.loudX, w.loudY })
                 CHECK (std::abs (v) <= 1.0f);
         }
@@ -170,14 +170,14 @@ RollSettings withBacking()
     return s;
 }
 
-TEST (noTemplates, "node pitches and wires follow no pattern")
+TEST (noTemplates, "node pitches and rails follow no pattern")
 {
     const auto base = startingPatch();
     const auto keyLocked = locked ({ Section::Scale, Section::Root });
     std::set<std::array<int, 5>> shapes; // the first six pitches, as steps from one to the next
-    std::map<int, int> steps, turns;     // each pitch, and the angle of a wire in twelfths
-    std::array<int, 16> places {};       // where wires are, in a grid of four by four
-    int evenRuns = 0, wires = 0, rolls = 0;
+    std::map<int, int> steps;            // each pitch
+    std::array<int, 8> places {};        // where rails are, in eighths of the field
+    int evenRuns = 0, rails = 0, upright = 0, lines = 0, wide = 0, rolls = 0;
     RollSettings apart;
     apart.bunches = Often::Never;
     apart.octaves = { -1, 2 };
@@ -194,10 +194,11 @@ TEST (noTemplates, "node pitches and wires follow no pattern")
         for (int i = 0; i < p.wireCount; ++i)
             if (const auto& w = p.wires[(size_t) i]; w.part == Part::Melody)
             {
-                ++wires;
-                ++turns[std::clamp ((int) ((std::atan2 (w.loudY - w.softY, w.loudX - w.softX) / 6.2831853f + 0.5f) * 12.0f), 0, 11)];
-                const auto cell = [] (float v) { return std::clamp ((int) ((v + 1.0f) * 2.0f), 0, 3); };
-                ++places[(size_t) (cell ((w.softX + w.loudX) * 0.5f) * 4 + cell ((w.softY + w.loudY) * 0.5f))];
+                ++rails;
+                upright += w.isUpright() ? 1 : 0;
+                lines += w.width == 0.0f ? 1 : 0;
+                wide += w.width > 0.3f ? 1 : 0;
+                ++places[(size_t) std::clamp ((int) ((w.middle() + 1.0f) * 4.0f), 0, 7)];
             }
     }
     CHECK ((int) shapes.size() > rolls * 98 / 100);
@@ -206,11 +207,11 @@ TEST (noTemplates, "node pitches and wires follow no pattern")
     CHECK ((int) steps.size() == range);
     for (const auto& [step, count] : steps)
         CHECK (std::abs ((double) count * range / (rolls * maxNodes) - 1.0) < 0.15);
-    CHECK (turns.size() == 12);
-    for (const auto& [turn, count] : turns)
-        CHECK (std::abs ((double) count * 12.0 / wires - 1.0) < 0.15);
+    if (printStats)
+        std::printf ("      of %d rails %d%% are upright, %d%% lines and %d%% wide\n", rails, 100 * upright / rails, 100 * lines / rails, 100 * wide / rails);
+    CHECK (std::abs (upright * 2.0 / rails - 1.0) < 0.1 && lines > rails / 10 && wide > rails / 10);
     for (const auto count : places)
-        CHECK (count > wires / 80);
+        CHECK (count > rails / 40);
 }
 
 TEST (backing, "rolls bring a chord and a bass, and their wires are hit often enough to play")
@@ -408,6 +409,7 @@ TEST (items, "Random leaves alone each thing it's told to, and only that")
             case Item::Parts: return wires (a, b, &Wire::part);
             case Item::WirePitch: return wires (a, b, &Wire::pitch);
             case Item::Chance: return wires (a, b, &Wire::chance);
+            case Item::RailWidth: return wires (a, b, &Wire::width);
             case Item::WireLength: return wires (a, b, &Wire::stretch);
             case Item::WireDirection: return wires (a, b, &Wire::direction);
             case Item::NodePitch: return std::equal (a.nodes.begin(), a.nodes.end(), b.nodes.begin(), [] (const Node& m, const Node& n) { return m.step == n.step; });

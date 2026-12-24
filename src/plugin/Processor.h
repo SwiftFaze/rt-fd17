@@ -73,6 +73,7 @@ public:
     };
     const Shown& display() const { return shown; }
     int takeHits (Hit* into, int most); // the plucks since last time. One reader: the field
+    double tempo() const { return bpmShown.load(); }
     bool isSwitchedOff() const { return hostBypassed.load() || released.load(); }
 
     juce::AudioProcessorValueTreeState& parameters() { return state; }

@@ -234,7 +234,7 @@ void DirectionPicker::paint (juce::Graphics& g)
     const auto& p = paletteOf (*this);
     const auto length = juce::jmax (0.001f, wire.length());
     // Travel to the left of soft-to-loud is Forward. Screen y is upside down.
-    const juce::Point<float> forward { -(wire.loudY - wire.softY) / length, -(wire.loudX - wire.softX) / length };
+    const juce::Point<float> forward { -(wire.loudY - wire.softY) / length, -(wire.loudX - wire.softX) / length }, along { forward.y, -forward.x };
     for (int i = 0; i < 3; ++i)
     {
         const auto left = i * getWidth() / 3, right = (i + 1) * getWidth() / 3;
@@ -246,13 +246,17 @@ void DirectionPicker::paint (juce::Graphics& g)
             g.fillRect (cell);
         }
         g.setColour ((on ? p.ground : p.text).withMultipliedAlpha (any ? 1.0f : 0.4f));
-        const auto way = i == 2 ? -forward : forward;
-        const juce::Line<float> line (cell.toFloat().getCentre() - way * 8.0f, cell.toFloat().getCentre() + way * 8.0f);
-        juce::Path arrow;
-        arrow.addArrow (line, 1.5f, 8.0f, 6.0f);
-        if (i == 0)
-            arrow.addArrow (line.reversed(), 1.5f, 8.0f, 6.0f);
-        g.fillPath (arrow);
+        // The rail, with an arrowhead on each side it listens to.
+        const auto centre = cell.toFloat().getCentre();
+        g.drawLine ({ centre - along * 8.0f, centre + along * 8.0f }, 2.0f);
+        for (const auto way : { forward, -forward })
+            if (i == 0 || (i == 1) == (way == forward))
+            {
+                const auto tip = centre - way * 4.0f, back = centre - way * 11.0f;
+                juce::Path head;
+                head.addTriangle (tip, back + along * 5.0f, back - along * 5.0f);
+                g.fillPath (head);
+            }
         g.setColour (p.lineStrong);
         if (i > 0)
             g.fillRect (left, 0, 1, getHeight());
@@ -297,7 +301,7 @@ void ChordSteps::paint (juce::Graphics& g)
         {
             g.setColour (p.dim);
             g.setFont (labelFont());
-            g.drawText ("A CHORD OR BASS WIRE", area.withTrimmedBottom (18), juce::Justification::centred, false);
+            g.drawText ("A CHORD OR BASS RAIL", area.withTrimmedBottom (18), juce::Justification::centred, false);
             g.drawText ("STARTS THESE", area.withTrimmedTop (18), juce::Justification::centred, false);
             return;
         }
@@ -415,8 +419,8 @@ void ChordPane::paint (juce::Graphics& g)
     {
         g.drawText (text, over.getX() + 6, 0, wide, 20, juce::Justification::centredLeft, false);
     };
-    heading (voices, hasChord ? "CHORD" : "CHORD: NO WIRE PLAYS IT", 240);
-    heading (bassStrikes, hasBass ? "BASS" : "BASS: NO WIRE", 120);
+    heading (voices, hasChord ? "CHORD" : "CHORD: NO RAIL PLAYS IT", 240);
+    heading (bassStrikes, hasBass ? "BASS" : "BASS: NO RAIL", 120);
     heading (lift, "MELODY", 80);
 }
 
@@ -446,6 +450,104 @@ void ChordPane::resized()
 
 //==============================================================================
 
+ChordLine::ChordLine() : Button ("Chords")
+{
+    setTooltip ("Open the chords");
+    setWantsKeyboardFocus (false);
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
+void ChordLine::refresh (const Patch& p, int root)
+{
+    const auto& h = p.harmony;
+    juce::StringArray says;
+    if (h.fromNodes)
+        says.add ("FROM THE NODES");
+    else
+    {
+        juce::StringArray names;
+        for (int i = 0; i < h.count; ++i)
+            names.add (chordName (p, degreeOf (p.scale, h, i), root));
+        says.add ("STEPS " + names.joinIntoString (" "));
+    }
+    const auto strikes = [&h] (Part part)
+    {
+        const auto beats = strikeBeats (h, part);
+        return beats < 4.0 ? "EVERY " + juce::String (beats) + (beats == 1.0 ? " BEAT" : " BEATS") : beats == 4.0 ? juce::String ("EVERY BAR") : "EVERY " + juce::String (beats / 4.0) + " BARS";
+    };
+    says.add (p.has (Part::Chord) ? "CHORD OF " + juce::String (h.voices) + " " + strikes (Part::Chord) : juce::String ("NO CHORD RAIL"));
+    says.add (p.has (Part::Bass) ? "BASS " + strikes (Part::Bass) : juce::String ("NO BASS RAIL"));
+    if (h.lift > 0)
+        says.add ("MELODY UP " + juce::String (h.lift) + " OCT");
+    if (h.follow > 0.0f)
+        says.add ("FOLLOWS " + percentText (h.follow));
+    if (const auto now = says.joinIntoString ("     "); now != text)
+    {
+        text = now;
+        repaint();
+    }
+}
+
+void ChordLine::paintButton (juce::Graphics& g, bool over, bool)
+{
+    const auto& p = paletteOf (*this);
+    g.setFont (labelFont());
+    g.setColour (over ? p.text : p.dim);
+    g.drawText ("CHORDS", 10, 0, 70, getHeight(), juce::Justification::centredLeft, false);
+    g.setColour (p.text);
+    g.drawText (text, 96, 0, getWidth() - 96, getHeight(), juce::Justification::centredLeft, true);
+}
+
+//==============================================================================
+
+RailCells::RailCells (Processor& p, Field& f) : processor (p), field (f)
+{
+    setTitle ("Rails");
+    setTooltip ("Click to pick a rail, + adds one");
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
+void RailCells::refresh (const Patch& p)
+{
+    shown = p;
+    repaint(); // they flash with the field
+}
+
+void RailCells::paint (juce::Graphics& g)
+{
+    const auto& p = paletteOf (*this);
+    g.setFont (font (Face::Mono, 11.0f));
+    for (int i = 0; i < maxWires; ++i)
+    {
+        const auto c = cell (i);
+        const auto used = i < shown.wireCount, picked = used && i == field.picked();
+        const auto flash = used ? field.flashOf (i) : 0.0f;
+        if (used)
+        {
+            g.setColour (p.sunk.interpolatedWith (p.node[(size_t) field.flashedBy (i)], flash * 0.9f));
+            g.fillRect (c);
+        }
+        g.setColour (picked ? p.cyan : used ? p.lineStrong : p.line);
+        g.drawRect (c, picked ? 2 : 1);
+        g.setColour (! used ? p.dim : flash > 0.5f ? p.sunk : picked ? p.cyan : p.text);
+        g.drawFittedText (used ? railName (shown.wires[(size_t) i], true) : juce::String ("+"), c.reduced (2, 0), juce::Justification::centred, 1, 0.7f);
+    }
+}
+
+void RailCells::mouseDown (const juce::MouseEvent& e)
+{
+    for (int i = 0; i < maxWires; ++i)
+        if (cell (i).contains (e.getPosition()))
+        {
+            auto pick = i;
+            if (i >= shown.wireCount)
+                processor.edit ([&] (Patch& p) { pick = addWire (p, widestGap (p)); });
+            field.pick (pick);
+        }
+}
+
+//==============================================================================
+
 PatchDial WirePane::makeDial (const juce::String& label, double low, double high, double step, double usual,
                               std::function<double (const Wire&)> get, std::function<void (Wire&, double)> set, std::function<juce::String (const Wire&)> text)
 {
@@ -457,21 +559,32 @@ PatchDial WirePane::makeDial (const juce::String& label, double low, double high
 }
 
 WirePane::WirePane (Processor& p, Field& f)
-    : processor (p), field (f),
+    : processor (p), field (f), cells (p, f),
       pitch (makeDial ("Pitch", -24, 24, 1, 0, [] (const Wire& w) { return (double) w.pitch; },
                        [] (Wire& w, double v) { w.pitch = juce::roundToInt (v); }, [] (const Wire& w) { return semitoneText (w.pitch); })),
+      width (makeDial ("Width", 0, widestRail, 0, 0.12, [] (const Wire& w) { return (double) w.half() * 2.0; },
+                       [] (Wire& w, double v) { setWidth (w, (float) v); }, [] (const Wire& w) { return w.isRail() ? widthText (w.width) : juce::String ("Wire"); })),
       chance (makeDial ("Chance", 0, 1, 0, 1, [] (const Wire& w) { return (double) w.chance; },
                         [] (Wire& w, double v) { w.chance = (float) v; }, [] (const Wire& w) { return percentText (w.chance); })),
       stretch (makeDial ("Length", -2, 2, 0, 0, [] (const Wire& w) { return (double) w.stretch; },
                          [] (Wire& w, double v) { w.stretch = (float) v; }, [] (const Wire& w) { return stretchText (w.stretch); })),
-      part ({ "Melody", "Chord", "Bass" }, "Part"), remove (Icon::Cross, "Remove this wire (Delete)")
+      part ({ "Melody", "Chord", "Bass" }, "Part"), turn (Icon::Turn, "Turn it upright or level"), remove (Icon::Cross, "Remove this rail (Delete)")
 {
     setInterceptsMouseClicks (false, true); // the section's dice and lock sit in its corner
     pitch.setTooltip ("Added to the node's pitch");
+    width.setTooltip ("A note holds while its node's inside");
     chance.setTooltip ("How often a hit plays");
-    stretch.setTooltip ("Against the length in NOTES");
+    stretch.setTooltip ("How long it rings, against NOTES");
     remove.onClick = [this] { field.removePicked(); };
-    part.setTooltip ("What this wire plays");
+    turn.onClick = [this]
+    {
+        processor.edit ([&] (Patch& x)
+        {
+            if (field.picked() >= 0 && field.picked() < x.wireCount)
+                turnWire (x.wires[(size_t) field.picked()]);
+        });
+    };
+    part.setTooltip ("What this rail plays");
     part.onPick = [this] (int i)
     {
         processor.edit ([&] (Patch& x)
@@ -488,7 +601,7 @@ WirePane::WirePane (Processor& p, Field& f)
                 x.wires[(size_t) field.picked()].direction = d;
         });
     };
-    for (auto* c : std::initializer_list<juce::Component*> { &pitch, &chance, &stretch, &direction, &part, &remove })
+    for (auto* c : std::initializer_list<juce::Component*> { &cells, &pitch, &width, &chance, &stretch, &direction, &part, &turn, &remove })
         addAndMakeVisible (c);
 }
 
@@ -496,19 +609,23 @@ void WirePane::refresh (const Patch& p)
 {
     const auto w = field.picked();
     const auto any = w >= 0 && w < p.wireCount;
-    const auto text = any ? "WIRE " + juce::String (w + 1) + "/" + juce::String (p.wireCount)
-                          : p.wireCount == 0 ? juce::String ("NO WIRES") : juce::String (p.wireCount) + (p.wireCount == 1 ? " WIRE" : " WIRES");
+    const auto text = any ? "RAIL " + juce::String (w + 1) + "/" + juce::String (p.wireCount)
+                          : p.wireCount == 0 ? juce::String ("NO RAILS") : juce::String (p.wireCount) + (p.wireCount == 1 ? " RAIL" : " RAILS");
     if (text != title)
     {
         title = text;
         repaint();
     }
-    for (auto* d : { &pitch, &chance, &stretch })
+    for (auto* d : { &pitch, &width, &chance, &stretch })
     {
-        d->setEnabled (any);
-        d->setAlpha (any ? 1.0f : 0.4f);
+        const auto works = any && (d != &width || p.wires[(size_t) w].isRail()); // a wire from an older project has none
+        d->setEnabled (works);
+        d->setAlpha (works ? 1.0f : 0.4f);
         d->refresh (p);
     }
+    cells.refresh (p);
+    turn.setEnabled (any);
+    turn.setTooltip (any && ! p.wires[(size_t) w].isRail() ? "Make this wire a rail" : "Turn it upright or level");
     remove.setEnabled (any);
     part.setEnabled (any);
     part.setAlpha (any ? 1.0f : 0.4f);
@@ -520,18 +637,20 @@ void WirePane::paint (juce::Graphics& g)
 {
     g.setColour (paletteOf (*this).dim);
     g.setFont (labelFont());
-    g.drawText (title, 6, 0, 72, 20, juce::Justification::centredLeft, false);
+    g.drawText (title, 6, 0, 68, 20, juce::Justification::centredLeft, false);
 }
 
 void WirePane::resized()
 {
-    remove.setBounds (78, 0, 20, 20);
-    part.setBounds (106, 0, 204, 20);
-    auto dials = getLocalBounds().withTrimmedTop (26).withHeight (70);
-    direction.setBounds (dials.removeFromRight (120).withSizeKeepingCentre (120, 28));
-    dials.removeFromRight (12);
-    const auto each = dials.getWidth() / 3;
-    for (auto* d : { &pitch, &chance, &stretch })
+    turn.setBounds (80, 0, 20, 20);
+    remove.setBounds (102, 0, 20, 20);
+    part.setBounds (128, 0, 188, 20);
+    cells.setBounds (4, 34, getWidth() - 4, 34);
+    auto dials = getLocalBounds().withTrimmedTop (92).withHeight (70);
+    direction.setBounds (dials.removeFromRight (102).withHeight (54).withSizeKeepingCentre (102, 28));
+    dials.removeFromRight (8);
+    const auto each = dials.getWidth() / 4;
+    for (auto* d : { &pitch, &width, &chance, &stretch })
         d->setBounds (dials.removeFromLeft (each));
 }
 

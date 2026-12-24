@@ -226,9 +226,9 @@ void checkEdits()
     {
         processor.edit ([&] (fd17::Patch& p)
         {
-            switch (rng.range (0, 9))
+            switch (rng.range (0, 11))
             {
-                case 0: fd17::addWire (p, rng.bipolar(), rng.bipolar()); break;
+                case 0: fd17::addWire (p, rng.bipolar()); break;
                 case 1: fd17::removeWire (p, rng.range (0, 7)); break;
                 case 2: p.nodeCount = rng.range (1, fd17::maxNodes); break;
                 case 3: p.x.freq = rng.uniform(); break;
@@ -238,6 +238,8 @@ void checkEdits()
                 case 7: if (p.wireCount > 0) p.wires[(size_t) rng.range (0, p.wireCount - 1)].part = (fd17::Part) rng.range (0, 2); break;
                 case 8: p.harmony = { rng.range (1, 8), { rng.range (0, 6), 3, 1, rng.range (0, 6), 2, 0, 5, 1 }, rng.range (0, 3), rng.range (2, 5), rng.range (0, 1) == 1,
                                       rng.range (0, 2), rng.range (0, 2), 0.05f + 0.9f * rng.uniform(), 0.9f, rng.range (0, 2), rng.uniform() }; break;
+                case 9: if (p.wireCount > 0) fd17::setWidth (p.wires[(size_t) rng.range (0, p.wireCount - 1)], rng.uniform()); break;
+                case 10: if (p.wireCount > 0) fd17::turnWire (p.wires[(size_t) rng.range (0, p.wireCount - 1)]); break;
                 default: p.y.sync = ! p.y.sync; break;
             }
         });
@@ -576,10 +578,12 @@ void checkWindow (const juce::File& folder, const juce::File& scratch)
         p.nodeCount = fd17::maxNodes;
         p.nodes[4].muted = true;
         p.x.variation = 0.5f;
-        while (fd17::addWire (p, rng.bipolar() * 0.8f, rng.bipolar() * 0.5f) >= 0)
+        while (fd17::addWire (p, rng.bipolar() * 0.8f) >= 0)
         {
             auto& w = p.wires[(size_t) p.wireCount - 1];
-            fd17::moveEnd (w, fd17::WirePart::Loud, rng.bipolar(), rng.bipolar());
+            fd17::setWidth (w, rng.uniform() * 0.4f);
+            if (rng.range (0, 1) == 1)
+                fd17::turnWire (w);
             w.pitch = rng.range (-12, 12);
             w.chance = rng.uniform();
         }
@@ -608,6 +612,26 @@ void checkWindow (const juce::File& folder, const juce::File& scratch)
         check (ms < 4.0, "the busiest field takes " + juce::String (ms, 2) + " ms to draw");
     }
     panel.setLight (false);
+    panel.showChords (true);
+    panel.refresh();
+    screenshot (*editor, folder.getChildFile ("ui-chords.png"));
+    check (Processor (scratch).library.chordsOpen(), "CHORDS opens, and stays open for the next window");
+    panel.showChords (false);
+    {
+        // A project from before rails.
+        Processor old (scratch);
+        old.edit ([] (fd17::Patch& p)
+        {
+            p.wires[0] = { -0.7f, -0.6f, -0.2f, 0.8f, 5, 0.6f };
+            p.wires[1] = { 0.5f, 0.7f, 0.6f, -0.8f, 0, 1.0f, 0.0f, fd17::Direction::Forward, fd17::Part::Bass };
+        });
+        const std::unique_ptr<juce::AudioProcessorEditor> window (old.createEditor());
+        auto& oldPanel = dynamic_cast<fd17::Editor&> (*window).panel;
+        Host oldHost (old, 512);
+        oldPanel.field.pick (0);
+        animate (oldHost, oldPanel, 90);
+        screenshot (*window, folder.getChildFile ("ui-old-wires.png"));
+    }
     editor->setSize (fd17::Panel::width * 2 / 3, fd17::Panel::height * 2 / 3);
     screenshot (*editor, folder.getChildFile ("ui-small.png"));
     editor->setSize (fd17::Panel::width, fd17::Panel::height);

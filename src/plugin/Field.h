@@ -7,8 +7,9 @@
 namespace fd17
 {
 
-// The field: nodes with their trails, the ribbon through them, and the wires. Double-click
-// adds a wire, dragging moves one or its ends, Delete removes the picked one.
+// The field: nodes with their trails, the ribbon through them, and the rails. Double-click
+// adds a rail, dragging moves one, or widens it by its handles, Delete removes the picked one.
+// Wires from older projects are drawn as they were.
 class Field : public juce::Component,
               public juce::SettableTooltipClient
 {
@@ -19,9 +20,11 @@ public:
     void pick (int wire);
     void removePicked();
     void setLitNode (int); // its slider is under the mouse; -1 for none
+    float flashOf (int wire) const { return flashes[(size_t) wire].left; } // 1 as it's hit, down to 0
+    int flashedBy (int wire) const { return flashes[(size_t) wire].node; }
     int hoveredNode() const { return nodeUnder; }
     void advance (double seconds); // one frame: takes the nodes' places and the plucks
-    void setGrow (float g) { grow = g; } // after a roll, wires draw in from their thin ends, 0 to 1
+    void setGrow (float g) { grow = g; } // after a roll, rails draw in from their quiet ends, 0 to 1
     std::function<void()> onPick;
 
     void paint (juce::Graphics&) override;
@@ -40,7 +43,10 @@ private:
     static constexpr float inset = 14.0f, reach = 9.0f;
     float scaleX() const { return ((float) getWidth() - 2.0f * inset) * 0.5f; }
     float scaleY() const { return ((float) getHeight() - 2.0f * inset) * 0.5f; }
+    struct Band; // where a rail is on screen
     void paintWire (juce::Graphics&, const Palette&, const Wire&, int index);
+    void paintRail (juce::Graphics&, const Palette&, const Wire&, int index);
+    void paintTabs (juce::Graphics&, const Palette&, const Patch&);
     void paintNodes (juce::Graphics&, const Palette&, const Patch&);
 
     Processor& processor;
@@ -56,6 +62,10 @@ private:
     int head = 0, filled = 0;
     struct Flash { float left = 0.0f; int node = 0; }; // 1 down to 0
     std::array<Flash, maxWires> flashes;
+    struct Ring { Hit hit; float inside = 0.0f, rings = 0.0f; }; // a note on its rail, and the beats it has left
+    struct Miss { Hit hit; float left = 1.0f; };                 // a hit that Chance skipped
+    std::vector<Ring> ringing;
+    std::vector<Miss> misses;
     std::array<float, maxNodes> nodeFlashes {};
 
     juce::VBlankAttachment frames;

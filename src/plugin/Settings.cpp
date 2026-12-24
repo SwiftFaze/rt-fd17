@@ -20,12 +20,12 @@ const std::array<Shelf, 5> shelves { {
     { "MOTION", Section::Motion, { "NODES", "NODES IN BUNCHES", "WAVES", "SURGE AND SWELL", "SPIN" },
       { { "Wave", Item::Wave }, { "Freq", Item::Freq }, { "Phase", Item::Phase }, { "Vary", Item::Vary }, { "Amp", Item::Amp }, { "Surge", Item::Surge }, { "Swell", Item::Swell },
         { "Spin", Item::Spin }, { "Nodes", Item::NodeCount }, { "Bunch", Item::Bunch }, { "Solo", Item::Solo }, { "Loose", Item::Loose } } },
-    { "WIRES", Section::Wires, { "WIRES IN ALL", "MELODY WIRE LENGTH" },
-      { { "Number", Item::WireCount }, { "Place", Item::Place }, { "Part", Item::Parts }, { "Pitch", Item::WirePitch }, { "Chance", Item::Chance }, { "Length", Item::WireLength }, { "Direction", Item::WireDirection } } },
+    { "RAILS", Section::Wires, { "RAILS IN ALL", "MELODY RAIL WIDTH" },
+      { { "Number", Item::WireCount }, { "Place", Item::Place }, { "Part", Item::Parts }, { "Pitch", Item::WirePitch }, { "Chance", Item::Chance }, { "Length", Item::WireLength }, { "Direction", Item::WireDirection }, { "Width", Item::RailWidth } } },
     { "PITCH", Section::Pitch, { "OCTAVES ROUND THE ROOT" }, { { "Pitches", Item::NodePitch }, { "Mutes", Item::Mutes } } },
     { "NOTES", Section::Notes, { "" },
       { { "Quantize", Item::Quantize }, { "Strength", Item::Strength }, { "Length", Item::Length }, { "Motion", Item::Motion }, { "Vel min", Item::VelocityMin }, { "Vel max", Item::VelocityMax } } },
-    { "CHORDS", Section::Chords, { "CHORD WIRE", "BASS WIRE", "CHORDS COME FROM", "NOTES IN A CHORD", "A CHORD LASTS" },
+    { "CHORDS", Section::Chords, { "CHORD RAIL", "BASS RAIL", "CHORDS COME FROM", "NOTES IN A CHORD", "A CHORD LASTS" },
       { { "Source", Item::Source }, { "Steps", Item::Progression }, { "Chords", Item::ChordCount }, { "Lasts", Item::Lasts }, { "Notes", Item::Voices }, { "Spread", Item::Spread },
         { "Strikes", Item::ChordStrikes }, { "Hold", Item::ChordHold }, { "Bass strikes", Item::BassStrikes }, { "Bass hold", Item::BassHold }, { "Lift", Item::Lift }, { "Follow", Item::Follow } } },
 } };
@@ -112,33 +112,33 @@ void SettingsPage::Range::resized()
 
 SettingsPage::SettingsPage (Processor& p)
     : processor (p),
-      nodes (1, maxNodes, 0, "Nodes"), wires (1, maxWires, 0, "Wires"),
+      nodes (1, maxNodes, 0, "Nodes"), wires (1, maxWires, 0, "Rails"),
       octaves (-octavesEitherWay, octavesEitherWay, 1, "Octaves"), voices (fewestVoices, mostVoices, 0, "Notes in a chord"),
       waves { OutlineButton ("Sine", "Random may use a sine"), OutlineButton ("Tri", "Random may use a triangle"), OutlineButton ("Rand", "Random may use a random path") },
       lasts { OutlineButton (chordLengthText (0), "Chords may last half a bar"), OutlineButton (chordLengthText (1), "Chords may last a bar"),
               OutlineButton (chordLengthText (2), "Chords may last two bars"), OutlineButton (chordLengthText (3), "Chords may last four bars") },
-      bend ({ "Less", "Normal", "More" }, "Surge and Swell"), spin (often, "Spin"), bunches (often, "Bunches"), wireLength ({ "Short", "Mixed", "Long" }, "Wire length"),
+      bend ({ "Less", "Normal", "More" }, "Surge and Swell"), spin (often, "Spin"), bunches (often, "Bunches"), railWidth ({ "Narrow", "Mixed", "Wide" }, "Rail width"),
       chords (often, "Chords"), bass (often, "Bass"), source ({ "Nodes", "Either", "Steps" }, "Chords come from"), defaults ("Defaults", "Put Random back as it came")
 {
     setWantsKeyboardFocus (true);
     nodes.setTooltip ("How many nodes Random uses");
-    wires.setTooltip ("How many wires Random makes");
+    wires.setTooltip ("How many rails Random makes");
     octaves.setTooltip ("How far the node pitches reach");
     voices.setTooltip ("How many notes its chords have");
     bend.setTooltip ("How uneven Random makes the motion");
     spin.setTooltip ("How often Random spins the field");
-    wireLength.setTooltip ("How long its melody wires are");
+    railWidth.setTooltip ("Wide rails hold notes longer");
     bunches.setTooltip ("How often nodes travel in chords");
     source.setTooltip ("The nodes' pitches, or a progression");
-    chords.setTooltip ("How often there's a chord wire");
-    bass.setTooltip ("How often there's a bass wire");
+    chords.setTooltip ("How often there's a chord rail");
+    bass.setTooltip ("How often there's a bass rail");
     octaves.text = [] (int v) { return (v > 0 ? "+" : "") + juce::String (v); };
     for (auto* r : { &nodes, &wires, &octaves, &voices })
     {
         r->onChange = [this] { save(); };
         addAndMakeVisible (r);
     }
-    for (auto* s : { &bend, &spin, &bunches, &wireLength, &chords, &bass, &source })
+    for (auto* s : { &bend, &spin, &bunches, &railWidth, &chords, &bass, &source })
     {
         s->onPick = [this, s] (int i)
         {
@@ -207,7 +207,7 @@ void SettingsPage::show()
         lasts[i].setToggleState (s.lasts[i], juce::dontSendNotification);
     bend.setSelected (s.bend);
     spin.setSelected ((int) s.spin);
-    wireLength.setSelected (s.wireLength);
+    railWidth.setSelected (s.railWidth);
     chords.setSelected ((int) s.chords);
     bass.setSelected ((int) s.bass);
     bunches.setSelected ((int) s.bunches);
@@ -249,7 +249,7 @@ void SettingsPage::save()
         s.lasts[i] = lasts[i].getToggleState();
     s.bend = bend.getSelected();
     s.spin = (Often) spin.getSelected();
-    s.wireLength = wireLength.getSelected();
+    s.railWidth = railWidth.getSelected();
     s.chords = (Often) chords.getSelected();
     s.bass = (Often) bass.getSelected();
     s.bunches = (Often) bunches.getSelected();
@@ -315,7 +315,7 @@ void SettingsPage::resized()
     bend.setBounds (row (0, 3).withWidth (choice));
     spin.setBounds (row (0, 4).withWidth (choice));
     wires.setBounds (row (1, 0).withWidth (range));
-    wireLength.setBounds (row (1, 1).withWidth (choice));
+    railWidth.setBounds (row (1, 1).withWidth (choice));
     octaves.setBounds (row (2, 0).withWidth (range));
     chords.setBounds (row (4, 0).withWidth (choice));
     bass.setBounds (row (4, 1).withWidth (choice));

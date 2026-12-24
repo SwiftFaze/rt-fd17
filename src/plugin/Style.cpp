@@ -86,6 +86,18 @@ void drawIcon (juce::Graphics& g, Icon icon, juce::Rectangle<float> area, juce::
         case Icon::Minus:
             g.fillRect (box (0.1f, 0.44f, 0.8f, 0.12f));
             break;
+        case Icon::Turn: // from upright to level
+            g.fillRect (box (0.08f, 0.0f, 0.2f, 0.92f));
+            g.drawRect (box (0.38f, 0.66f, 0.62f, 0.26f), line * 0.7f);
+            break;
+        case Icon::Up:
+        case Icon::Down:
+        {
+            const auto tip = icon == Icon::Up ? 0.25f : 0.75f, foot = 1.0f - tip;
+            p.addTriangle (at (0.1f, foot), at (0.9f, foot), at (0.5f, tip));
+            g.fillPath (p);
+            break;
+        }
         case Icon::Gear:
         {
             // A ring with eight square teeth.

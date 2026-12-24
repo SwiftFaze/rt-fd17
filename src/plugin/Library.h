@@ -21,6 +21,8 @@ public:
 
     bool lightTheme() const;
     void setLightTheme (bool);
+    bool chordsOpen() const; // the CHORDS shelf, or folded to a line
+    void setChordsOpen (bool);
     RollSettings rollSettings() const; // for a new copy of the plugin
     void setRollSettings (const RollSettings&);
 

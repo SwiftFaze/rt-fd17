@@ -76,7 +76,7 @@ private:
     bool drawing = false;
 };
 
-// Both ways, or one of the two, drawn as they lie on the picked wire.
+// Both ways, or one of the two, drawn as they lie on the picked rail.
 class DirectionPicker : public juce::Component,
                         public juce::SettableTooltipClient
 {
@@ -114,6 +114,18 @@ private:
     int rootShown = 60, lit = -1, degree = -1, node = 0;
 };
 
+// CHORDS in one line, while it's folded.
+class ChordLine : public juce::Button
+{
+public:
+    ChordLine();
+    void refresh (const Patch&, int root);
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+
+private:
+    juce::String text;
+};
+
 // The chords and the bass, and what the melody makes of them.
 class ChordPane : public juce::Component
 {
@@ -130,11 +142,28 @@ private:
     bool hasChord = true, hasBass = true;
 };
 
-// The picked wire.
+// All eight rails, as what they play. A click picks one, or adds one in an empty place.
+class RailCells : public juce::Component,
+                  public juce::SettableTooltipClient
+{
+public:
+    RailCells (Processor&, Field&);
+    void refresh (const Patch&);
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+
+private:
+    juce::Rectangle<int> cell (int index) const { return { index * (getWidth() + 5) / maxWires, 0, (getWidth() + 5) / maxWires - 5, getHeight() }; }
+    Processor& processor;
+    Field& field;
+    Patch shown;
+};
+
+// The rails, and the picked one.
 class WirePane : public juce::Component
 {
 public:
-    static constexpr int height = 100;
+    static constexpr int height = 174;
     WirePane (Processor&, Field&);
     void refresh (const Patch&);
     void resized() override;
@@ -145,10 +174,11 @@ private:
                         std::function<double (const Wire&)>, std::function<void (Wire&, double)>, std::function<juce::String (const Wire&)>);
     Processor& processor;
     Field& field;
-    PatchDial pitch, chance, stretch;
+    RailCells cells;
+    PatchDial pitch, width, chance, stretch;
     DirectionPicker direction;
     Segments part;
-    IconButton remove;
+    IconButton turn, remove;
     juce::String title;
 };
 

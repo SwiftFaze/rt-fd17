@@ -201,7 +201,7 @@ void Processor::roll()
     if (! canRoll())
         return;
     const auto number = dice.nextInt (numRolls);
-    recall ({ makeRoll (number, shownPatch(), locks(), density(), rollSettings()), locks()[Section::Notes] ? shownNotes() : rollNotes (number) });
+    recall ({ makeRoll (number, shownPatch(), locks(), density(), rollSettings()), locks()[Section::Notes] ? shownNotes() : rollNotes (number, shownNotes(), rollSettings()) });
 }
 
 void Processor::rollOwn (Section section)
@@ -210,7 +210,7 @@ void Processor::rollOwn (Section section)
         return;
     const auto number = dice.nextInt (numRolls);
     if (section == Section::Notes)
-        recall ({ shownPatch(), rollNotes (number) });
+        recall ({ shownPatch(), rollNotes (number, shownNotes(), rollSettings()) });
     else
         recall ({ rollSection (number, shownPatch(), section, locks(), density(), rollSettings()), shownNotes() });
 }
@@ -354,7 +354,7 @@ void Processor::rollFromSong (const Song& song)
     arriving = makeRoll (number, held, locks(), density(), rollingOnAudio);
     notesArriving = {};
     if (! locks()[Section::Notes])
-        notesArriving = { true, rollNotes (number), readNotes(), {} };
+        notesArriving = { true, rollNotes (number, readNotes(), rollingOnAudio), readNotes(), {} };
     arrivingIsOverlay = true;
     arrives = overlayDirty = true;
 }
@@ -498,6 +498,8 @@ void Processor::publish()
     }
     shown.active = engine.isActive();
     shown.chord = chordIndexAt (playing().harmony, engine.beat());
+    shown.degree = engine.chord (playing());
+    shown.chordNode = engine.chordNode();
     shown.transposedTo = engine.transposedTo();
     waitingToLand = arrives;
     clockShown = clock;

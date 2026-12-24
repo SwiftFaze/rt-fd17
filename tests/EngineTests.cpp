@@ -7,6 +7,7 @@
 
 #include <chrono>
 #include <map>
+#include <set>
 
 using namespace fd17;
 
@@ -137,6 +138,10 @@ Patch randomPatch (Rng& rng)
     h.bassHold = 0.05f + 0.95f * rng.uniform();
     h.lift = rng.range (0, highestLift);
     h.follow = rng.uniform();
+    h.fromNodes = rng.range (0, 1) == 1;
+    p.bunch = rng.range (1, biggestBunch);
+    p.solo = rng.range (0, mostSolo);
+    p.loose = rng.uniform();
     return p;
 }
 
@@ -450,6 +455,8 @@ TEST (blockSizes, "the same notes to the sample at any block size")
         p.patch.wires[0].chance = 0.7f;
         p.patch.x.variation = 0.6f;
         p.patch.spin = 3;
+        p.patch.bunch = 3;
+        p.patch.loose = 0.7f;
         p.patch.harmony.follow = 0.5f;
         addWire (p.patch, 0.1f, 0.0f);
         addWire (p.patch, -0.1f, 0.0f);
@@ -634,6 +641,7 @@ Player chords()
 {
     auto p = pendulum();
     p.patch.scale = 2;
+    p.patch.harmony.fromNodes = false;
     p.patch.harmony.count = 2;
     p.patch.harmony.degrees = { 0, 3 };
     p.patch.harmony.chordHold = p.patch.harmony.bassHold = 1.0f;
@@ -654,7 +662,6 @@ std::vector<int> pitchesAt (const std::vector<Heard>& ons, long long sample)
 TEST (voicings, "chords are thirds in the scale, kept around the root, with no note twice")
 {
     Harmony h;
-    h.degrees = { 0, 3, 4 };
     Voicing v;
     CHECK (voiceChord (2, h, 0, v) == 3 && v[0] == -5 && v[1] == 0 && v[2] == 3); // G, C, Eb
     for (int scale = 0; scale < (int) scales.size(); ++scale)
@@ -662,15 +669,13 @@ TEST (voicings, "chords are thirds in the scale, kept around the root, with no n
             for (int voices = fewestVoices; voices <= mostVoices; ++voices)
                 for (const auto open : { false, true })
                 {
-                    h.degrees[0] = degree;
                     h.voices = voices;
                     h.open = open;
-                    const auto n = voiceChord (scale, h, 0, v);
+                    const auto n = voiceChord (scale, h, degreeOfStep (scale, degree - 12), v);
                     std::sort (v.begin(), v.begin() + n);
                     CHECK (n == voices && std::adjacent_find (v.begin(), v.begin() + n) == v.begin() + n && v[0] >= -7 && v[(size_t) n - 1] <= 40);
                     for (int i = 0; i < n; ++i)
                         CHECK (scale == 11 || snapToScale (scale, v[(size_t) i]) == v[(size_t) i]);
-                    CHECK (bassNote (scale, h, 0) >= -31 && bassNote (scale, h, 0) <= -20);
                 }
     h.lasts = 1;
     h.count = 3;
@@ -705,6 +710,57 @@ TEST (chordsOnTheLine, "a chord wire plays the chord of the moment, on its line,
     CHECK (missed.ons().size() == 3);
 }
 
+TEST (chordsFromNodes, "a chord is built on the pitch of the node that hit the wire, and the bass fits it")
+{
+    auto p = chords();
+    p.patch.harmony.fromNodes = true;
+    p.patch.nodes[0].step = 3 - 7; // F, below the root
+    p.play (4.0);
+    p.patch.nodes[0].step = 7 + 4; // G, more than an octave up
+    p.play (4.0);
+    CHECK ((pitchesAt (p.ons(), 0) == std::vector<int> { 53, 56, 60 }) && (pitchesAt (p.ons(), 96000) == std::vector<int> { 55, 58, 62 }));
+
+    // Two nodes: the first hits only the chord's wire, the second only the bass's.
+    auto two = chords();
+    two.patch.harmony.fromNodes = true;
+    two.patch.nodeCount = 2;
+    two.patch.y.amp = 1.0f;
+    two.patch.y.freq = 0.0f;
+    two.patch.x.freq = freqOfCycle (10);
+    two.patch.wires[(size_t) two.patch.wireCount++] = two.patch.wires[0];
+    two.patch.wires[1].part = Part::Bass;
+    two.patch.nodes[0].step = 0;
+    two.patch.nodes[1].step = 0;
+    two.play (4.5);
+    CHECK (pitchesAt (two.ons(), 0)[0] == 36); // C, two octaves under the chord
+    for (const auto step : { 1, 2, 3, 4, 5, 6 })
+    {
+        auto q = chords(); // the bass alone plays its node's own note
+        q.patch.harmony.fromNodes = true;
+        q.patch.wires[0].part = Part::Bass;
+        q.patch.nodes[0].step = step;
+        q.play (1.0);
+        CHECK (q.ons().size() == 1 && (q.ons()[0].pitch - 60 - stepToSemitones (2, step)) % 12 == 0 && q.ons()[0].pitch < 41);
+    }
+
+    // The melody follows a node's chord too, from the same moment on.
+    auto f = chords();
+    f.patch.harmony.fromNodes = true;
+    f.patch.harmony.follow = 1.0f;
+    f.patch.nodes[0].step = 4; // G minor: G, Bb and D
+    f.patch.wires[(size_t) f.patch.wireCount++] = pendulum().patch.wires[0];
+    f.patch.wires[1].pitch = 1; // G# goes to G
+    f.play (8.0);
+    int melody = 0;
+    for (const auto& h : f.ons())
+        if (h.length < 48000)
+        {
+            ++melody;
+            CHECK (h.pitch % 12 == 7);
+        }
+    CHECK (melody == 4);
+}
+
 TEST (chordsRestart, "a jump or a new sound ends the old chord and plays the new one at once")
 {
     auto p = chords();
@@ -733,6 +789,7 @@ TEST (melodyFollows, "Follow moves the melody to the chord, Lift takes it up, an
     auto p = pendulum();
     p.patch.scale = 2;
     p.patch.nodes[0].step = 1; // D, next to C and Eb
+    p.patch.harmony.fromNodes = false;
     p.patch.harmony.follow = 1.0f;
     p.patch.harmony.lift = 1;
     p.patch.harmony.count = 1;
@@ -781,6 +838,53 @@ TEST (spins, "Spin turns the field the way it says, keeps nodes inside, and carr
     }
     const auto right = Turn (0.25) ({ 0.0, 1.0 }); // a quarter turn clockwise takes the top to the right
     CHECK (std::abs (right.x - 1.0) < 1.0e-9 && std::abs (right.y) < 1.0e-9);
+}
+
+//== Bunches
+
+TEST (bunches, "a bunch strikes a wire as one loose chord, on the grid or off it, and solo nodes keep apart")
+{
+    for (const auto grid : { 0.0, 0.25 })
+    {
+        auto p = pendulum();
+        p.settings.grid = grid;
+        p.patch.x.phase = 0.7f;
+        p.patch.nodeCount = 5;
+        p.patch.bunch = 4;
+        p.patch.solo = 1;
+        p.patch.loose = 0.5f;
+        for (int n = 0; n < 5; ++n)
+            p.patch.nodes[(size_t) n].step = n * 2;
+        p.play (32.0);
+        int chords = 0;
+        std::set<long long> gaps;
+        const auto ons = p.ons();
+        for (size_t i = 0; i < ons.size(); ++i)
+            if (ons[i].node == 1)
+            {
+                std::set<int> nodes;
+                for (const auto& h : ons)
+                    if (h.node > 1 && h.sample >= ons[i].sample && h.sample < ons[i].sample + 7200) // 150 ms
+                    {
+                        nodes.insert (h.node);
+                        gaps.insert (h.sample - ons[i].sample);
+                    }
+                chords += nodes.size() == 3 ? 1 : 0;
+                if (grid > 0.0)
+                    CHECK (ons[i].sample % 6000 <= 1 || ons[i].sample % 6000 >= 5999);
+            }
+        CHECK (chords >= 14 && gaps.size() > 4 && *gaps.rbegin() > 1000); // together, not at once, and not always alike
+        p.stop();
+        CHECK (p.paired());
+    }
+    auto lifted = pendulum();
+    lifted.patch.nodeCount = 4;
+    lifted.patch.bunch = 3;
+    lifted.patch.solo = 1;
+    lifted.patch.harmony.lift = 1;
+    lifted.play (8.0);
+    for (const auto& h : lifted.ons())
+        CHECK (h.pitch == (h.node == 0 ? 72 : 60)); // only the melody goes up
 }
 
 //== Wires by hand

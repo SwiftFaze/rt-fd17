@@ -219,6 +219,12 @@ Panel::Panel (Processor& p)
             [] (Patch& patch, double v) { patch.spin = juce::roundToInt (v); }, [] (const Patch& patch) { return spinText (patch.spin); }),
       nodes (p, "Nodes", 1, maxNodes, 1, 8, [] (const Patch& patch) { return patch.nodeCount; },
              [] (Patch& patch, double v) { patch.nodeCount = juce::roundToInt (v); }, [] (const Patch& patch) { return juce::String (patch.nodeCount); }),
+      bunch (p, "Bunch", 1, biggestBunch, 1, 1, [] (const Patch& patch) { return patch.bunch; },
+             [] (Patch& patch, double v) { patch.bunch = juce::roundToInt (v); }, [] (const Patch& patch) { return patch.bunch == 1 ? juce::String ("Off") : juce::String (patch.bunch); }),
+      solo (p, "Solo", 0, mostSolo, 1, 2, [] (const Patch& patch) { return patch.solo; },
+            [] (Patch& patch, double v) { patch.solo = juce::roundToInt (v); }, [] (const Patch& patch) { return juce::String (patch.solo); }),
+      loose (p, "Loose", 0.0, 1.0, 0.0, 0.3, [] (const Patch& patch) { return patch.loose; },
+             [] (Patch& patch, double v) { patch.loose = (float) v; }, [] (const Patch& patch) { return percentText (patch.loose); }),
       chords (p), fewest (p, false), most (p, true), landing ({ "Now", "Beat", "Bar" }, "When a roll lands"),
       history (p), dragOut (history), settingsPage (p)
 {
@@ -273,9 +279,12 @@ Panel::Panel (Processor& p)
     velocityMin.setTooltip ("Velocity at a wire's thin end");
     velocityMax.setTooltip ("Velocity at a wire's thick end");
     nodes.setTooltip ("How many nodes");
+    bunch.setTooltip ("Nodes that travel together as a chord");
+    solo.setTooltip ("First nodes left alone, for melody");
+    loose.setTooltip ("How loosely a bunch strikes");
     spin.setTooltip ("Turns everything round the middle");
     for (auto* c : std::initializer_list<juce::Component*> { &obi, &chevrons, &back, &forward, &star, &list, &reset, &gear, &fewest, &most, &landing, &history, &dragOut, &field, &transpose, &speed, &run, &free, &scale, &root, &scaleLock, &rootLock, &pitches, &wire, &quantize, &strength,
-                                                             &length, &motion, &velocityMin, &velocityMax, &x, &y, &spin, &nodes, &chords })
+                                                             &length, &motion, &velocityMin, &velocityMax, &x, &y, &spin, &nodes, &bunch, &solo, &loose, &chords })
         addAndMakeVisible (c);
     addChildComponent (switchedOff);
     addChildComponent (settingsPage);
@@ -332,7 +341,12 @@ void Panel::refresh()
     y.refresh (patch);
     nodes.refresh (patch);
     spin.refresh (patch);
-    chords.refresh (patch, transposed >= 0 ? transposed : patch.root, processor.display().active ? processor.display().chord.load() : -1);
+    for (auto* d : { &bunch, &solo, &loose })
+        d->refresh (patch);
+    for (auto* d : { &solo, &loose })
+        d->setAlpha (patch.bunch > 1 ? 1.0f : 0.4f);
+    settingsPage.refresh();
+    chords.refresh (patch, transposed >= 0 ? transposed : patch.root, processor.display().active);
     scale.setButtonText (scales[(size_t) patch.scale].name);
     // A note held from a clip shows beside the root it stands in for.
     root.setButtonText (transposed >= 0 && transposed != patch.root ? noteName (patch.root) + " > " + noteName (transposed) : noteName (patch.root));
@@ -470,8 +484,9 @@ void Panel::resized()
     m.removeFromLeft (16);
     y.setBounds (m.removeFromLeft (LfoPane::width));
     m.removeFromLeft (16);
-    spin.setBounds (m.removeFromLeft (m.getWidth() / 2));
-    nodes.setBounds (m);
+    const auto dial = m.getWidth() / 5;
+    for (auto* d : { &nodes, &bunch, &solo, &loose, &spin })
+        d->setBounds (m.removeFromLeft (dial));
 }
 
 bool Panel::keyPressed (const juce::KeyPress& key)

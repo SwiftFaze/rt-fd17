@@ -68,7 +68,8 @@ public:
         std::array<std::atomic<float>, maxNodes> x {}, y {};
         std::atomic<bool> active { false };
         std::atomic<int> transposedTo { -1 };
-        std::atomic<int> chord { 0 }; // which of the progression
+        std::atomic<int> chord { 0 };                     // which of the progression
+        std::atomic<int> degree { -1 }, chordNode { 0 }; // the chord playing, or -1, and the node that chose it
     };
     const Shown& display() const { return shown; }
     int takeHits (Hit* into, int most); // the plucks since last time. One reader: the field

@@ -1,7 +1,7 @@
 #pragma once
 
-// The chords under the melody: a progression that goes round with the song, and how the
-// chord and bass wires play it.
+// The chords under the melody, built on the nodes that hit the chord wires or taken from a
+// progression that goes round with the song, and how the chord and bass wires play them.
 
 #include "Scale.h"
 
@@ -28,12 +28,13 @@ struct Harmony
     float chordHold = 0.95f, bassHold = 0.95f;  // of the time to the next strike
     int lift = 0;                               // of the melody, in octaves
     float follow = 0.0f;                        // how many melody notes move to the nearest note of the chord
+    bool fromNodes = true;                      // or from the progression
 
     bool operator== (const Harmony& o) const
     {
         return count == o.count && std::equal (degrees.begin(), degrees.begin() + count, o.degrees.begin()) && lasts == o.lasts
             && voices == o.voices && open == o.open && chordStrikes == o.chordStrikes && bassStrikes == o.bassStrikes
-            && chordHold == o.chordHold && bassHold == o.bassHold && lift == o.lift && follow == o.follow;
+            && chordHold == o.chordHold && bassHold == o.bassHold && lift == o.lift && follow == o.follow && fromNodes == o.fromNodes;
     }
 };
 
@@ -44,7 +45,9 @@ inline int chordIndexAt (const Harmony& h, double beat)
     return (int) (((n % h.count) + h.count) % h.count);
 }
 
+// Chords are named by the step of the scale they're built on, within an octave.
 inline int degreeOf (int scale, const Harmony& h, int chord) { return h.degrees[(size_t) chord] % scales[(size_t) scale].count; }
+inline int degreeOfStep (int scale, int step) { return step - scales[(size_t) scale].count * floorDiv (step, scales[(size_t) scale].count); }
 
 // A voice of a chord in semitones from the root: every other step of the scale. That would
 // be a cluster in the chromatic one, so there it's a minor chord.
@@ -61,9 +64,8 @@ inline int aroundRoot (int semitones) { return semitones - 12 * floorDiv (semito
 using Voicing = std::array<int, mostVoices>;
 
 // The chord as played, lowest first. Returns how many voices.
-inline int voiceChord (int scale, const Harmony& h, int chord, Voicing& out)
+inline int voiceChord (int scale, const Harmony& h, int degree, Voicing& out)
 {
-    const auto degree = degreeOf (scale, h, chord);
     for (int v = 0; v < h.voices; ++v)
     {
         auto at = aroundRoot (chordTone (scale, degree, v));
@@ -83,12 +85,10 @@ inline int voiceChord (int scale, const Harmony& h, int chord, Voicing& out)
     return h.voices;
 }
 
-inline int bassNote (int scale, const Harmony& h, int chord) { return aroundRoot (chordTone (scale, degreeOf (scale, h, chord), 0)) - 24; }
 
 // The nearest note of the chord, in any octave. Halfway between two goes down.
-inline int snapToChord (int scale, const Harmony& h, int chord, int semitones)
+inline int snapToChord (int scale, const Harmony& h, int degree, int semitones)
 {
-    const auto degree = degreeOf (scale, h, chord);
     int best = 100;
     for (int v = 0; v < h.voices; ++v)
     {

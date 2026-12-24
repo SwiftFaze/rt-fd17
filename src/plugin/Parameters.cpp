@@ -78,9 +78,9 @@ juce::String chordLengthText (int lasts)
     return names[lasts];
 }
 
-juce::String chordName (const Patch& p, int chord, int root)
+juce::String chordName (const Patch& p, int degree, int root)
 {
-    return juce::MidiMessage::getMidiNoteName (foldToMidi (root + chordTone (p.scale, degreeOf (p.scale, p.harmony, chord), 0)), true, false, 3);
+    return juce::MidiMessage::getMidiNoteName (foldToMidi (root + chordTone (p.scale, degree, 0)), true, false, 3);
 }
 
 //== Saving
@@ -137,6 +137,9 @@ std::unique_ptr<juce::XmlElement> toXml (const Patch& patch)
     saveLfo (*xml, "X", patch.x);
     saveLfo (*xml, "Y", patch.y);
     xml->setAttribute ("spin", patch.spin);
+    xml->setAttribute ("bunch", patch.bunch);
+    xml->setAttribute ("solo", patch.solo);
+    xml->setAttribute ("loose", patch.loose);
     {
         const auto& h = patch.harmony;
         auto* e = xml->createNewChildElement ("Chords");
@@ -154,6 +157,7 @@ std::unique_ptr<juce::XmlElement> toXml (const Patch& patch)
         e->setAttribute ("bassHold", h.bassHold);
         e->setAttribute ("lift", h.lift);
         e->setAttribute ("follow", h.follow);
+        e->setAttribute ("fromNodes", h.fromNodes);
     }
     for (const auto& n : patch.nodes)
     {
@@ -191,6 +195,9 @@ Patch patchFromXml (const juce::XmlElement& xml)
     loadLfo (xml, "X", patch.x);
     loadLfo (xml, "Y", patch.y);
     patch.spin = juce::jlimit (-fastestSpin, fastestSpin, xml.getIntAttribute ("spin"));
+    patch.bunch = juce::jlimit (1, biggestBunch, xml.getIntAttribute ("bunch", 1));
+    patch.solo = juce::jlimit (0, mostSolo, xml.getIntAttribute ("solo", patch.solo));
+    patch.loose = number (xml, "loose", 0.0f, 1.0f, patch.loose);
     if (const auto* e = xml.getChildByName ("Chords"))
     {
         auto& h = patch.harmony;
@@ -207,6 +214,7 @@ Patch patchFromXml (const juce::XmlElement& xml)
         h.bassHold = number (*e, "bassHold", shortestHold, 1.0f, h.bassHold);
         h.lift = juce::jlimit (0, highestLift, e->getIntAttribute ("lift", h.lift));
         h.follow = number (*e, "follow", 0.0f, 1.0f, h.follow);
+        h.fromNodes = e->getBoolAttribute ("fromNodes", false); // before this, they all came from the progression
     }
     size_t n = 0;
     for (const auto* e : xml.getChildWithTagNameIterator ("Node"))
@@ -273,6 +281,9 @@ std::unique_ptr<juce::XmlElement> toXml (const RollSettings& s)
     range ("voices", s.voices);
     bits ("waves", s.waves);
     bits ("lasts", s.lasts);
+    bits ("changes", s.changes);
+    xml->setAttribute ("source", s.source);
+    xml->setAttribute ("bunches", oftenIds[(int) s.bunches]);
     xml->setAttribute ("bend", s.bend);
     xml->setAttribute ("wireLength", s.wireLength);
     xml->setAttribute ("spin", oftenIds[(int) s.spin]);
@@ -295,7 +306,7 @@ RollSettings rollSettingsFromXml (const juce::XmlElement* xml)
     const auto bits = [&] (const char* name, auto& all)
     {
         const auto text = xml->getStringAttribute (name);
-        for (size_t i = 0; i < all.size() && text.length() == (int) all.size(); ++i)
+        for (size_t i = 0; i < all.size() && (int) i < text.length(); ++i) // a new one keeps what it comes with
             all[i] = text[(int) i] == '1';
     };
     const auto often = [&] (const char* name, Often& o)
@@ -309,6 +320,9 @@ RollSettings rollSettingsFromXml (const juce::XmlElement* xml)
     range ("voices", s.voices);
     bits ("waves", s.waves);
     bits ("lasts", s.lasts);
+    bits ("changes", s.changes);
+    s.source = xml->getIntAttribute ("source", s.source);
+    often ("bunches", s.bunches);
     s.bend = xml->getIntAttribute ("bend", s.bend);
     s.wireLength = xml->getIntAttribute ("wireLength", s.wireLength);
     often ("spin", s.spin);

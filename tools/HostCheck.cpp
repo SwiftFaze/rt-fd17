@@ -637,12 +637,31 @@ void checkWindow (const juce::File& folder, const juce::File& scratch)
                 outside.add (c->getName() + c->getTitle());
             if (auto* choice = dynamic_cast<fd17::Segments*> (c); choice != nullptr && choice->getTitle() == "Bass")
                 choice->onPick (0);
+            else if (choice != nullptr && choice->getTitle() == "Chords")
+                choice->onPick (2);
         }
         check (silent.isEmpty() && outside.isEmpty(), "every setting has a tooltip and can be reached " + silent.joinIntoString (", ") + outside.joinIntoString (", "));
         check (processor.rollSettings().bass == fd17::Often::Never, "a setting is taken at once");
         processor.setLocked (fd17::Section::Wires, false);
         processor.roll();
         check (! processor.shownPatch().has (fd17::Part::Bass) && processor.shownPatch().has (fd17::Part::Chord), "and Random keeps to it");
+        {
+            const auto length = [&] { return processor.shownNotes()[fd17::NoteControl::Strength]; };
+            for (auto* c : page->getChildren()) // the only one called Strength is NOTES'
+                if (auto* b = dynamic_cast<fd17::OutlineButton*> (c); b != nullptr && (b->getName() == "Strength" || b->getName() == "Scale"))
+                {
+                    b->setToggleState (b->getName() == "Scale", juce::dontSendNotification);
+                    b->onClick();
+                }
+            const auto was = length();
+            auto kept = true;
+            for (int i = 0; i < 12; ++i)
+            {
+                processor.roll();
+                kept = kept && length() == was;
+            }
+            check (kept && ! processor.locks()[fd17::Section::Scale], "a switched off control stays put through Random, and Scale goes by its lock");
+        }
         check (Processor (scratch).rollSettings() == processor.rollSettings(), "a new copy starts with the same settings");
         juce::MemoryBlock saved;
         processor.getStateInformation (saved);

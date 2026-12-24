@@ -51,6 +51,59 @@ void rollMotion (Patch& p, const RollSettings& settings, Rng& r)
         setSpeed (*lfo, r.range (3, 8));
     }
     p.spin = comesUp (r, settings.spin) ? r.range (1, 9) * (oneIn (r, 2) ? 1 : -1) : 0;
+    p.bunch = comesUp (r, settings.bunches) ? r.range (3, 5) : 1;
+    p.solo = r.range (1, 3);
+    p.loose = between (r, 0.1f, 0.6f);
+}
+
+// Puts back what Random may not change.
+void keepMotion (Patch& p, const Patch& base, const RollSettings& settings)
+{
+    for (const auto axis : { &Patch::x, &Patch::y })
+    {
+        auto& lfo = p.*axis;
+        const auto& was = base.*axis;
+        const auto keep = [&] (Item item, auto AxisLfo::*what) { if (! settings[item]) lfo.*what = was.*what; };
+        keep (Item::Wave, &AxisLfo::wave);
+        keep (Item::Freq, &AxisLfo::freq);
+        keep (Item::Phase, &AxisLfo::phase);
+        keep (Item::Vary, &AxisLfo::variation);
+        keep (Item::Amp, &AxisLfo::amp);
+        keep (Item::Surge, &AxisLfo::fm);
+        keep (Item::Swell, &AxisLfo::am);
+        if (! settings[Item::Wave] && ! settings[Item::Surge] && ! settings[Item::Swell])
+            lfo.seed = was.seed;
+    }
+    if (! settings[Item::Spin])
+        p.spin = base.spin;
+    if (! settings[Item::NodeCount])
+        p.nodeCount = base.nodeCount;
+    if (! settings[Item::Bunch])
+        p.bunch = base.bunch;
+    if (! settings[Item::Solo])
+        p.solo = base.solo;
+    if (! settings[Item::Loose])
+        p.loose = base.loose;
+}
+
+// A wire that wasn't there before has nothing to keep, so it gets what a plain one has.
+void keepWire (Wire& w, const Patch& base, int index, const RollSettings& settings)
+{
+    const auto isNew = index >= base.wireCount;
+    const Wire was = isNew ? Wire {} : base.wires[(size_t) index];
+    if (! settings[Item::Place] && ! isNew)
+    {
+        w.softX = was.softX;
+        w.softY = was.softY;
+        w.loudX = was.loudX;
+        w.loudY = was.loudY;
+    }
+    const auto keep = [&] (Item item, auto Wire::*what) { if (! settings[item]) w.*what = was.*what; };
+    keep (Item::Parts, &Wire::part);
+    keep (Item::WirePitch, &Wire::pitch);
+    keep (Item::Chance, &Wire::chance);
+    keep (Item::WireLength, &Wire::stretch);
+    keep (Item::WireDirection, &Wire::direction);
 }
 
 // A wire anywhere, at any angle, with either end loud.
@@ -83,7 +136,7 @@ Wire melodyWire (Rng& r, const RollSettings& settings)
 {
     constexpr float shortest[] { 0.3f, 0.3f, 1.0f }, longest[] { 0.8f, 1.8f, 1.9f };
     auto w = anyWire (r, 0.9f, shortest[settings.wireLength], longest[settings.wireLength]);
-    w.pitch = oneIn (r, 2) ? r.range (-12, 12) : 0;
+    w.pitch = oneIn (r, 2) ? r.range (-5, 12) : 0;
     w.chance = oneIn (r, 4) ? between (r, 0.35f, 0.95f) : 1.0f;
     w.stretch = oneIn (r, 3) ? between (r, -2.0f, 2.0f) : 0.0f;
     w.direction = oneIn (r, 4) ? (oneIn (r, 2) ? Direction::Forward : Direction::Backward) : Direction::Both;
@@ -101,40 +154,72 @@ Wire backingWire (Rng& r, Part part)
 
 bool hasBacking (const Patch& p) { return p.has (Part::Chord) || p.has (Part::Bass); }
 
-void rollWires (Patch& p, const RollSettings& settings, Rng& r)
+void rollWires (Patch& p, const Patch& base, const RollSettings& settings, Rng& r)
 {
     p.wireCount = 0;
-    const auto total = r.range (settings.wires.low, settings.wires.high);
-    if (comesUp (r, settings.bass))
+    const auto rolled = r.range (settings.wires.low, settings.wires.high);
+    const auto total = settings[Item::WireCount] ? rolled : base.wireCount;
+    const auto hasRoom = [&] { return settings[Item::WireCount] || p.wireCount + 1 < total; }; // and one for the melody
+    if (comesUp (r, settings.bass) && hasRoom())
         p.wires[(size_t) p.wireCount++] = backingWire (r, Part::Bass);
-    if (comesUp (r, settings.chords))
+    if (comesUp (r, settings.chords) && hasRoom())
         p.wires[(size_t) p.wireCount++] = backingWire (r, Part::Chord);
-    do
+    while (p.wireCount < total || (settings[Item::WireCount] && ! p.has (Part::Melody)))
         p.wires[(size_t) p.wireCount++] = melodyWire (r, settings);
-    while (p.wireCount < total);
+    for (int i = 0; i < p.wireCount; ++i)
+        keepWire (p.wires[(size_t) i], base, i, settings);
 }
 
-// Each node's own note, from anywhere in the range. A note that's taken is drawn again, a
-// few times, so they don't pile up.
+// A node on its own gets any note in the range, or in its upper half when there are bunches
+// below it. One that's taken is drawn again, a few times, so they don't pile up. A bunch is
+// a chord from the bottom up: a low note, then the rest from around the root, in steps too
+// wide to clash. Close chords further down are mud.
 void rollPitches (Patch& p, const RollSettings& settings, Rng& r)
 {
     const auto count = scales[(size_t) p.scale].count;
+    const auto lowest = settings.octaves.low * count, highest = settings.octaves.high * count;
+    const auto narrowest = count >= 12 ? 3 : count >= 7 ? 2 : 1, widest = count >= 12 ? 5 : count >= 7 ? 4 : 3;
+    int before = 0;
     for (int i = 0; i < maxNodes; ++i)
     {
         int step = 0;
-        for (int tries = 0; tries < 4; ++tries)
+        if (p.isSolo (i))
+            for (int tries = 0; tries < 4; ++tries)
+            {
+                step = r.range (p.bunch > 1 ? (lowest + highest) / 2 : lowest, highest);
+                if (std::none_of (p.nodes.begin(), p.nodes.begin() + i, [step] (const Node& n) { return n.step == step; }))
+                    break;
+            }
+        else if (p.behind (i) == 0)
+            step = r.range (lowest, std::min (highest, lowest + count));
+        else
         {
-            step = r.range (settings.octaves.low * count, settings.octaves.high * count);
-            if (std::none_of (p.nodes.begin(), p.nodes.begin() + i, [step] (const Node& n) { return n.step == step; }))
-                break;
+            step = before + r.range (narrowest, widest);
+            if (p.behind (i) == 1)
+                step = std::max (step, r.range (-count / 2, count / 3));
         }
+        while (step > highest)
+            step -= count;
         p.nodes[(size_t) i] = { step, false };
+        before = step;
+    }
+}
+
+void keepPitches (Patch& p, const Patch& base, const RollSettings& settings)
+{
+    for (size_t i = 0; i < maxNodes; ++i)
+    {
+        if (! settings[Item::NodePitch])
+            p.nodes[i].step = base.nodes[i].step;
+        if (! settings[Item::Mutes])
+            p.nodes[i].muted = base.nodes[i].muted;
     }
 }
 
 void rollChords (Patch& p, const RollSettings& settings, Rng& r)
 {
     auto& h = p.harmony;
+    const auto was = h;
     h = {};
     const auto count = scales[(size_t) p.scale].count;
     h.count = r.range (2, maxChords);
@@ -151,15 +236,30 @@ void rollChords (Patch& p, const RollSettings& settings, Rng& r)
     h.bassHold = between (r, 0.6f, 1.0f);
     const auto lift = oneIn (r, 6) ? 2 : 1;
     const auto follow = between (r, 0.3f, 0.9f);
-    if (hasBacking (p)) // with nothing under it, the melody is left as it is
+    if (hasBacking (p) || p.bunch > 1) // with nothing under it, the melody is left as it is
     {
         h.lift = lift;
         h.follow = follow;
     }
+    const auto fromNodes = oneIn (r, 2);
+    h.fromNodes = settings.source == 0 || (settings.source == 1 && fromNodes);
+    const auto keep = [&] (Item item, auto Harmony::*what) { if (! settings[item]) h.*what = was.*what; };
+    keep (Item::Source, &Harmony::fromNodes);
+    keep (Item::Progression, &Harmony::degrees);
+    keep (Item::ChordCount, &Harmony::count);
+    keep (Item::Lasts, &Harmony::lasts);
+    keep (Item::Voices, &Harmony::voices);
+    keep (Item::Spread, &Harmony::open);
+    keep (Item::ChordStrikes, &Harmony::chordStrikes);
+    keep (Item::ChordHold, &Harmony::chordHold);
+    keep (Item::BassStrikes, &Harmony::bassStrikes);
+    keep (Item::BassHold, &Harmony::bassHold);
+    keep (Item::Lift, &Harmony::lift);
+    keep (Item::Follow, &Harmony::follow);
 }
 
 // Brings a sound towards wanted times as many notes. Speed first, then wires and nodes.
-void adjust (Patch& p, const Locks& locks, const RollSettings& settings, float wanted, Rng& r)
+void adjust (Patch& p, const Patch& base, const Locks& locks, const RollSettings& settings, float wanted, Rng& r)
 {
     wanted = std::clamp (wanted, 0.02f, 16.0f);
     if (! locks[Section::Motion])
@@ -167,6 +267,8 @@ void adjust (Patch& p, const Locks& locks, const RollSettings& settings, float w
         auto reached = 1.0f;
         for (auto* lfo : { &p.x, &p.y })
         {
+            if (! settings[Item::Freq])
+                break;
             const auto before = lfo->sync ? 1.0 / cycleBeats[(size_t) cycleIndex (lfo->freq)] : freeHz (lfo->freq);
             if (lfo->sync)
             {
@@ -182,7 +284,7 @@ void adjust (Patch& p, const Locks& locks, const RollSettings& settings, float w
             reached *= std::sqrt ((float) (after / before));
         }
         wanted /= reached;
-        if (wanted > 1.3f && p.nodeCount < settings.nodes.high)
+        if (wanted > 1.3f && settings[Item::NodeCount] && p.nodeCount < settings.nodes.high)
         {
             const auto n = std::min (settings.nodes.high, (int) std::ceil ((float) p.nodeCount * wanted));
             wanted *= (float) p.nodeCount / (float) n;
@@ -191,33 +293,43 @@ void adjust (Patch& p, const Locks& locks, const RollSettings& settings, float w
     }
     if (locks[Section::Wires])
         return;
-    // Only the melody's, which come after the chord's and the bass's.
-    const auto backing = (int) std::count_if (p.wires.begin(), p.wires.begin() + p.wireCount, [] (const Wire& w) { return w.part != Part::Melody; });
-    const auto melody = p.wireCount - backing;
+    // Only the melody's.
+    const auto isMelody = [&p] (int w) { return p.wires[(size_t) w].part == Part::Melody; };
+    auto melody = (int) std::count_if (p.wires.begin(), p.wires.begin() + p.wireCount, [] (const Wire& w) { return w.part == Part::Melody; });
     if (wanted > 1.3f)
     {
-        for (int w = backing; w < p.wireCount; ++w)
-        {
-            p.wires[(size_t) w].chance = 1.0f;
-            p.wires[(size_t) w].direction = Direction::Both;
-        }
-        const auto most = std::max (p.wireCount, settings.wires.high);
-        for (int n = std::min (most, backing + (int) std::ceil ((float) melody * wanted)); p.wireCount < n;)
+        for (int w = 0; w < p.wireCount; ++w)
+            if (isMelody (w))
+            {
+                if (settings[Item::Chance])
+                    p.wires[(size_t) w].chance = 1.0f;
+                if (settings[Item::WireDirection])
+                    p.wires[(size_t) w].direction = Direction::Both;
+            }
+        const auto most = settings[Item::WireCount] ? std::max (p.wireCount, settings.wires.high) : p.wireCount;
+        for (int n = std::min (most, p.wireCount - melody + (int) std::ceil ((float) std::max (1, melody) * wanted)); p.wireCount < n;)
         {
             auto w = anyWire (r, 0.6f, 1.0f, 1.8f);
-            w.pitch = oneIn (r, 2) ? r.range (-12, 12) : 0;
+            w.pitch = oneIn (r, 2) ? r.range (-5, 12) : 0;
+            keepWire (w, base, p.wireCount, settings);
             p.wires[(size_t) p.wireCount++] = w;
         }
     }
     else if (wanted < 0.75f)
     {
-        while (p.wireCount > backing + 1 && p.wireCount > settings.wires.low && wanted < 0.6f)
+        while (settings[Item::WireCount] && melody > 1 && p.wireCount > settings.wires.low && wanted < 0.6f)
         {
-            wanted *= (float) (p.wireCount - backing) / (float) (p.wireCount - backing - 1);
+            auto last = p.wireCount - 1;
+            while (! isMelody (last))
+                --last;
+            std::copy (p.wires.begin() + last + 1, p.wires.begin() + p.wireCount, p.wires.begin() + last);
+            wanted *= (float) melody / (float) (melody - 1);
+            --melody;
             --p.wireCount;
         }
-        for (int w = backing; w < p.wireCount; ++w)
-            p.wires[(size_t) w].chance = std::max (0.1f, p.wires[(size_t) w].chance * std::min (1.0f, wanted));
+        for (int w = 0; w < p.wireCount; ++w)
+            if (isMelody (w) && settings[Item::Chance])
+                p.wires[(size_t) w].chance = std::max (0.1f, p.wires[(size_t) w].chance * std::min (1.0f, wanted));
     }
 }
 
@@ -252,10 +364,10 @@ void walk (std::array<float, countSteps + 1>& out, const Swing& swing, double ra
 {
     const auto& lfo = swing.lfo;
     if (swing.isPlain())
-        return walk (out, lfo.wave, lfo.amp, rate, from);
+        return walk (out, lfo.wave, swing.amp, rate, from);
     constexpr auto count = countSteps + 1;
     std::array<float, count> cycles, bent;
-    const auto start = (float) from, step = (float) rate, fm = lfo.fm, am = lfo.am, amp = lfo.amp;
+    const auto start = (float) from, step = (float) rate, fm = lfo.fm, am = lfo.am, amp = swing.amp;
     for (int i = 0; i < count; ++i)
         cycles[(size_t) i] = start + step * (float) i;
     bent = cycles;
@@ -298,8 +410,12 @@ float notesPerBar (const Patch& p)
     {
         if (p.nodes[(size_t) n].muted)
             continue;
-        walk (x, Swing (p.x, 0, n), nodeRate (p.x, n, 1.0, 120.0) / 12.0, n * phaseCycles (p.x.phase));
-        walk (y, Swing (p.y, 1, n), nodeRate (p.y, n, 1.0, 120.0) / 12.0, n * phaseCycles (p.y.phase) + 0.25);
+        const auto group = p.groupOf (n);
+        const auto rateX = nodeRate (p.x, group, 1.0, 120.0), rateY = nodeRate (p.y, group, 1.0, 120.0);
+        const auto reach = p.reach (n);
+        const auto lag = p.lag (n);
+        walk (x, Swing (p.x, 0, group, reach), rateX / 12.0, group * phaseCycles (p.x.phase) - lag * rateX);
+        walk (y, Swing (p.y, 1, group, reach), rateY / 12.0, group * phaseCycles (p.y.phase) + 0.25 - lag * rateY);
         if (p.spin != 0)
             for (int i = 0; i <= countSteps; ++i)
             {
@@ -360,7 +476,8 @@ RollSettings tidied (RollSettings s)
     tidy (s.voices, fewestVoices, mostVoices, 0);
     s.bend = std::clamp (s.bend, 0, 2);
     s.wireLength = std::clamp (s.wireLength, 0, 2);
-    for (auto* o : { &s.spin, &s.chords, &s.bass })
+    s.source = std::clamp (s.source, 0, 2);
+    for (auto* o : { &s.spin, &s.bunches, &s.chords, &s.bass })
         *o = (Often) std::clamp ((int) *o, 0, 2);
     const RollSettings usual; // something has to be allowed
     if (std::none_of (s.waves.begin(), s.waves.end(), [] (bool on) { return on; }))
@@ -393,12 +510,18 @@ Patch makeRoll (int number, const Patch& base, const Locks& locks, const Density
         auto p = from;
         p.number = number;
         if (! locks[Section::Motion])
+        {
             rollMotion (p, settings, r);
+            keepMotion (p, base, settings);
+        }
         if (! locks[Section::Wires])
-            rollWires (p, settings, r);
+            rollWires (p, base, settings, r);
         Rng pitches (hashOf ((uint64_t) number, 3, 0x9179)), chords (hashOf ((uint64_t) number, 4, 0x9179)); // the same whatever the attempt
         if (! locks[Section::Pitch])
+        {
             rollPitches (p, settings, pitches);
+            keepPitches (p, base, settings);
+        }
         if (! locks[Section::Chords])
             rollChords (p, settings, chords);
         if (locks[Section::Motion] && locks[Section::Wires])
@@ -415,7 +538,7 @@ Patch makeRoll (int number, const Patch& base, const Locks& locks, const Density
                 best = p;
             }
             if (tries < 3)
-                adjust (p, locks, settings, middle / std::max (0.1f, notes), r);
+                adjust (p, base, locks, settings, middle / std::max (0.1f, notes), r);
         }
     }
     return best;
@@ -430,7 +553,7 @@ Patch rollSection (int number, const Patch& base, Section section, const Locks& 
         for (const auto s : { Section::Pitch, Section::Scale, Section::Root })
             others.on[(size_t) s] = locks[s];
     auto from = base;
-    if (section == Section::Chords && ! hasBacking (base) && ! locks[Section::Wires])
+    if (section == Section::Chords && ! hasBacking (base) && ! locks[Section::Wires] && settings[Item::Parts] && settings[Item::WireCount])
     {
         Rng r (hashOf ((uint64_t) number, 5, 0x9179));
         for (const auto& [part, often] : { std::pair { Part::Bass, settings.bass }, std::pair { Part::Chord, settings.chords } })
@@ -440,18 +563,22 @@ Patch rollSection (int number, const Patch& base, Section section, const Locks& 
     return makeRoll (number, from, others, density, settings);
 }
 
-NoteControls rollNotes (int number)
+NoteControls rollNotes (int number, const NoteControls& base, const RollSettings& settings)
 {
     Rng r (hashOf ((uint64_t) number, 2, 0x9179));
     NoteControls c;
-    const int grids[] { 3, 3, 4, 5, 5, 5, 5, 6, 7, 7 }; // mostly eighths and sixteenths
+    const int grids[] { 0, 0, 3, 3, 4, 5, 5, 5, 5, 6 }; // mostly eighths and sixteenths, or none at all
     c[NoteControl::Quantize] = (float) grids[r.range (0, 9)];
-    c[NoteControl::Strength] = r.range (0, 2) == 0 ? 0.5f + 0.5f * r.uniform() : 1.0f;
-    c[NoteControl::Length] = (float) r.range (1, 8);
+    c[NoteControl::Strength] = r.range (0, 2) == 0 ? 1.0f : 0.4f + 0.6f * r.uniform(); // most lean on the grid without sitting on it
+    const int lengths[] { 5, 6, 7, 7, 8, 8, 9, 9, 10 }; // long enough to ring into each other
+    c[NoteControl::Length] = (float) lengths[r.range (0, 8)];
     c[NoteControl::Motion] = r.range (0, 1) == 0 ? r.uniform() : 0.0f;
     const auto low = r.range (15, 75);
     c[NoteControl::VelocityMin] = (float) low;
     c[NoteControl::VelocityMax] = (float) r.range (std::min (120, low + 25), 127);
+    for (size_t i = 0; i < c.value.size(); ++i)
+        if (! settings.changes[(size_t) Item::Quantize + i])
+            c.value[i] = base.value[i];
     return c;
 }
 

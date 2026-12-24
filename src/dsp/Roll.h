@@ -24,6 +24,19 @@ struct Density { int least = 4, most = 32; }; // notes a bar
 inline constexpr int highestDensity = 64;
 
 // How Random goes about it: the settings page.
+// Everything Random can change, apart from the scale and the root, which have their locks. In
+// the order they're saved in: new ones go at the end.
+enum class Item
+{
+    Wave, Freq, Phase, Vary, Amp, Surge, Swell, Spin, NodeCount,
+    WireCount, Place, Parts, WirePitch, Chance, WireLength, WireDirection,
+    NodePitch, Mutes,
+    Quantize, Strength, Length, Motion, VelocityMin, VelocityMax, // by NoteControl
+    Source, Progression, ChordCount, Lasts, Voices, Spread, ChordStrikes, ChordHold, BassStrikes, BassHold, Lift, Follow,
+    Bunch, Solo, Loose
+};
+inline constexpr int numItems = 39;
+
 enum class Often { Never, Sometimes, Always };
 struct RollSettings
 {
@@ -32,20 +45,30 @@ struct RollSettings
         int low, high;
         bool operator== (const Range& o) const { return low == o.low && high == o.high; }
     };
-    Range nodes { 4, 12 }, wires { 4, 8 };
+    Range nodes { 4, 12 }, wires { 2, 5 };
     std::array<bool, 3> waves { true, true, true };            // by Wave
     int bend = 1;                                              // Surge and Swell: less, normal, more
-    Often spin = Often::Sometimes;
+    Often spin = Often::Sometimes, bunches = Often::Always;
     int wireLength = 1;                                        // short, mixed, long
-    Range octaves { -1, 2 };                                   // of the node pitches, from the root
-    Often chords = Often::Always, bass = Often::Always;
+    Range octaves { -2, 2 };                                   // of the node pitches, from the root
+    Often chords = Often::Never, bass = Often::Sometimes;      // wires of their own
     Range voices { 3, 4 };
     std::array<bool, chordBeats.size()> lasts { false, true, true, false };
+    int source = 0;                                            // of the chords: the nodes, either, the progression
+    std::array<bool, numItems> changes = allOn();              // by Item. The rest stay as they are
+
+    bool operator[] (Item i) const { return changes[(size_t) i]; }
+    static std::array<bool, numItems> allOn()
+    {
+        std::array<bool, numItems> all;
+        all.fill (true);
+        return all;
+    }
 
     bool operator== (const RollSettings& o) const
     {
-        return nodes == o.nodes && wires == o.wires && waves == o.waves && bend == o.bend && spin == o.spin && wireLength == o.wireLength
-            && octaves == o.octaves && chords == o.chords && bass == o.bass && voices == o.voices && lasts == o.lasts;
+        return nodes == o.nodes && wires == o.wires && waves == o.waves && bend == o.bend && spin == o.spin && bunches == o.bunches && wireLength == o.wireLength
+            && octaves == o.octaves && chords == o.chords && bass == o.bass && voices == o.voices && lasts == o.lasts && source == o.source && changes == o.changes;
     }
 };
 RollSettings tidied (RollSettings); // anything out of range brought back into it
@@ -62,7 +85,7 @@ struct NoteControls
         return std::equal (value.begin(), value.end(), o.value.begin(), [] (float a, float b) { return std::abs (a - b) < 1.0e-3f; });
     }
 };
-NoteControls rollNotes (int number);
+NoteControls rollNotes (int number, const NoteControls& base = {}, const RollSettings& = {});
 
 // The sound with this catalogue number: its motion, wires, pitches, chords, scale and root,
 // apart from what is locked. Every part of it is drawn by itself, with no templates. It is

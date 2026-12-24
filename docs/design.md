@@ -22,13 +22,14 @@ to change.
 | Freq changes | Nodes carry on from where they are, and line up with the song again when playback starts or loops |
 | Wires | Up to 8 segments with a soft end and a loud end. Where a wire is hit sets the velocity |
 | Parts | Each wire plays Melody (the node's note), Chord or Bass |
-| Chords | A progression of 1 to 8 chords in the scale, each 1/2 to 4 bars. Chord and bass wires play on its strikes and hold |
+| Bunches | 1 to 6 nodes travel together and strike a wire as a loose chord. Solo nodes stay apart, for the melody. What Random uses by default |
+| Chords | Built on the pitch of the node that hits the chord wire, or from a progression of 1 to 8 steps. Each lasts 1/2 to 4 bars. Chord and bass wires play on the strikes and hold |
 | Wire settings | Part, Pitch (-24 to +24 semitones, snapped to the scale), Chance, Length (x1/4 to x4), Direction (both ways or one way) |
 | Pitch | A slider per node in scale steps, ±2 octaves around the root. About 12 scales, minor pentatonic by default |
 | MIDI in | Transposes, latched and exact. Never rolls |
 | Notes | Quantize 1/4 to 1/32 and triplets, or off, with Strength. Default 1/16 at 100%. Length with Motion (0 by default). Velocity Min and Max |
 | Random | Rolls everything that isn't locked: motion, wires, pitches, chords, NOTES, scale and root. No templates |
-| Random settings | A page behind the gear. Saved with the project; a new copy starts with the last ones set |
+| Random settings | A page behind the gear, with every control and whether Random changes it. Saved with the project; a new copy starts with the last ones set |
 | Sections | MOTION, WIRES, PITCH, NOTES and CHORDS, each with a dice and a lock. Scale and root have their own locks, on by default, which PITCH's dice respects too |
 | Density | A range in melody notes per bar, 4 to 32 by default. Every roll lands inside it |
 | Landing | Now, Beat or Bar. Now by default |
@@ -65,6 +66,10 @@ to change.
 - **Chords wait for their line.** A hit on a chord or bass wire plays on the next strike, so
   they land on the beat. With no hit since the last one, that strike rests. Playback, a jump
   or a new sound always opens with the chord, held to the next strike. †
+- **Bunches** follow their first node along the same way, up to about a tenth of a beat apart,
+  and share its Phase, Vary, Surge and Swell. The first to hit a wire sets how far the whole
+  bunch waits for the grid. Rob asked for NOD-E's chords, which come from single notes landing
+  together: with bunches 68% of notes did in a test of 200 rolls, without them 20%. †
 - **Voicing.** Every other step of the scale, each voice kept within 7 semitones below and 4
   above the root, so chords change by small steps. The bass is two octaves lower. †
 - **A held key is left alone.** A melody note on a key the chord is holding goes up an octave. †

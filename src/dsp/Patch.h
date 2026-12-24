@@ -4,6 +4,7 @@
 // catalogue number stands for. The NOTES controls aren't part of it.
 
 #include "Harmony.h"
+#include "Rng.h"
 
 #include <algorithm>
 #include <array>
@@ -76,12 +77,18 @@ struct Wire
 inline constexpr int fastestSpin = 11;
 inline double turnsPerBeat (int spin) { return spin == 0 ? 0.0 : (spin > 0 ? 1.0 : -1.0) / cycleBeats[(size_t) std::abs (spin) - 1]; }
 
+inline constexpr int biggestBunch = 6, mostSolo = 8;
+
 struct Patch
 {
     int number = -1; // -1: never rolled
     AxisLfo x, y;
     int spin = 0; // -fastestSpin to fastestSpin, up is clockwise
     int nodeCount = 8;
+    // Nodes that travel together, one just behind the other, so they hit a wire as a loosely
+    // struck chord. The first few stay on their own, for the melody.
+    int bunch = 1, solo = 2; // 1: every node is on its own
+    float loose = 0.3f;
     std::array<Node, maxNodes> nodes {};
     int wireCount = 0;
     std::array<Wire, maxWires> wires {};
@@ -89,11 +96,25 @@ struct Patch
     int root = 60; // C3 in Live
     Harmony harmony;
 
+    bool isSolo (int node) const { return bunch <= 1 || node < solo; }
+    int groupOf (int node) const { return isSolo (node) ? node : solo + (node - solo) / bunch; }
+    int behind (int node) const { return isSolo (node) ? 0 : (node - solo) % bunch; } // the first of its bunch
+    // In beats. Up to about a tenth for each, and no two gaps the same.
+    double lag (int node) const
+    {
+        double beats = 0.0;
+        for (int i = 0, n = behind (node); i < n; ++i)
+            beats += 0.1 * loose * (0.4 + 1.2 * Rng (hashOf (0x1a6, (uint64_t) (node - i), 0)).uniform());
+        return beats;
+    }
+    // How far it swings against the first, so that a chord is never struck quite the same.
+    float reach (int node) const { return behind (node) == 0 ? 1.0f : 1.0f - 0.16f * loose * Rng (hashOf (0x5e4c, (uint64_t) node, 0)).uniform(); }
+
     bool has (Part part) const { return std::any_of (wires.begin(), wires.begin() + wireCount, [part] (const Wire& w) { return w.part == part; }); }
 
     bool operator== (const Patch& o) const
     {
-        return number == o.number && x == o.x && y == o.y && spin == o.spin && nodeCount == o.nodeCount && nodes == o.nodes
+        return number == o.number && x == o.x && y == o.y && spin == o.spin && nodeCount == o.nodeCount && bunch == o.bunch && solo == o.solo && loose == o.loose && nodes == o.nodes
             && wireCount == o.wireCount && std::equal (wires.begin(), wires.begin() + wireCount, o.wires.begin())
             && scale == o.scale && root == o.root && harmony == o.harmony;
     }

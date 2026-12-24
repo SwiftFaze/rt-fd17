@@ -14,6 +14,7 @@ public:
     explicit SettingsPage (Processor&);
 
     void show();                   // reads the settings as they are now
+    void refresh();                // the locks
     std::function<void()> onClose; // Escape
 
     void paint (juce::Graphics&) override;
@@ -42,13 +43,22 @@ private:
         IconButton lowerFrom, raiseFrom, lowerTo, raiseTo;
     };
 
+    // One thing in the plugin, lit while Random changes it.
+    struct Change
+    {
+        Change (Section s, int i, const juce::String& name) : section (s), item (i), button (name) {}
+        Section section;
+        int item; // or -1 for the scale and the root, which go by their locks
+        OutlineButton button;
+    };
     void save();
 
     Processor& processor;
     Range nodes, wires, octaves, voices;
     std::array<OutlineButton, 3> waves;
     std::array<OutlineButton, chordBeats.size()> lasts;
-    Segments bend, spin, wireLength, chords, bass;
+    Segments bend, spin, bunches, wireLength, chords, bass, source;
+    std::vector<std::unique_ptr<Change>> changes;
     OutlineButton defaults;
 };
 

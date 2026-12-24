@@ -24,13 +24,18 @@ Delete to remove it. The picked wire's Pitch is added to every note played on it
 sets how often it answers, Length stretches its notes, and it can be hit from both sides or
 just one.
 
-**Chords.** Each wire plays a part: Melody, Chord or Bass. A melody wire plays the node's own
-note. A chord or bass wire, once hit, plays on the next strike of the progression and holds:
-the chord of the moment, close around the root, or the note it is built on two octaves down. If
-nothing hits it, that strike is left out. There is always a chord where playback starts.
-CHORDS has the progression, up to eight chords in the scale: drag a column to change one.
-Lasts is how long each stays, Strikes how often it can be played, and Hold how long it rings.
-Lift takes the melody up in octaves, and Follow moves some of its notes to the chord.
+**Bunches.** Bunch sets how many nodes travel together, one just behind the other. They hit a
+wire almost at once, so single notes make a chord. Loose is how far apart they strike, and
+Quantize moves the whole chord, never the notes in it. The first few nodes, set by Solo, stay
+on their own for the melody. Lift takes those up in octaves.
+
+**Chord and bass wires.** A wire plays a part: Melody, Chord or Bass. A melody wire plays the
+note of the node that hits it. A chord wire plays a whole chord built on that node's pitch,
+close around the root. A bass wire plays that node's note two octaves down, or the nearest one
+that fits the chord. Both wait for the next strike, then hold; with no hit, that strike is left
+out. There is always one where playback starts. Set CHORDS to **Steps** to take the chords from
+a progression you draw instead of from the nodes. Lasts is how long each chord stays, Strikes
+how often it can be played, Hold how long it rings, and Follow moves some of the melody to it.
 
 **Free.** The nodes follow the song, so a loop plays the same notes each time round. With
 **Free** on they carry on regardless, and every pass is different. A render won't repeat
@@ -44,8 +49,8 @@ makes faster nodes play shorter notes. Vel Min and Max set how quiet and loud wi
 
 **Random.** The red strip, or `R`. Every roll has a number and lands between Fewest and Most
 melody notes a bar, right away or on the next beat or bar. Every pitch and wire is drawn by
-itself, with no templates. The gear sets what it draws from: how many nodes and wires, which
-waves, how far the pitches reach, and how often there are chords, a bass or spin. Each
+itself, with no templates. The gear sets what it draws from, and lists every
+control: lit ones Random changes, and a click makes it leave one alone. Each
 section has a dice for itself and a lock that keeps Random away. The scale and the root have
 locks of their own, on to begin with: open them and Random, or the dice in PITCH, changes the
 key too. Left and right arrows go back and forward, `F` keeps a favourite, and the circular

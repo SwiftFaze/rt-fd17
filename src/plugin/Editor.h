@@ -132,7 +132,7 @@ private:
     WirePane wire;
     HostDial quantize, strength, length, motion, velocityMin, velocityMax;
     LfoPane x, y;
-    PatchDial spin, nodes;
+    PatchDial spin, nodes, bunch, solo, loose;
     ChordPane chords;
     DensityDial fewest, most;
     Segments landing;

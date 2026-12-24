@@ -77,7 +77,7 @@ void LfoPane::refresh (const Patch& p)
 void LfoPane::resized()
 {
     auto area = getLocalBounds();
-    auto left = area.removeFromLeft (126).withSizeKeepingCentre (126, 50);
+    auto left = area.removeFromLeft (118).withSizeKeepingCentre (118, 50);
     wave.setBounds (left.removeFromTop (22));
     sync.setBounds (left.removeFromBottom (22));
     area.removeFromLeft (6);
@@ -122,6 +122,10 @@ void PitchBars::paint (juce::Graphics& g)
     const auto& p = paletteOf (*this);
     const auto highest = highestStep (shown.scale);
     const auto middle = column (0).getCentreY();
+    g.setColour (p.lineStrong); // between the bunches
+    for (int n = 1; n < maxNodes; ++n)
+        if (shown.bunch > 1 && shown.groupOf (n) != shown.groupOf (n - 1) && ! (shown.isSolo (n) && shown.isSolo (n - 1)))
+            g.fillRect (column (n).getX(), nameHeight, 1, getHeight() - nameHeight);
     g.setColour (p.line);
     for (int octave = -octavesEitherWay; octave <= octavesEitherWay; ++octave)
         g.fillRect (0, juce::roundToInt ((float) middle - (float) octave * (float) column (0).getHeight() * 0.5f / octavesEitherWay), getWidth(), 1);
@@ -265,13 +269,18 @@ ChordSteps::ChordSteps (Processor& p) : processor (p)
     setTooltip ("Drag to change a chord");
 }
 
-void ChordSteps::refresh (const Patch& p, int root, int playing)
+void ChordSteps::refresh (const Patch& p, int root, bool playing)
 {
-    if (p.harmony == shown.harmony && p.scale == shown.scale && root == rootShown && playing == lit)
+    const auto& now = processor.display();
+    const auto litNow = playing ? now.chord.load() : -1, degreeNow = playing ? now.degree.load() : -1, nodeNow = now.chordNode.load();
+    if (p.harmony == shown.harmony && p.scale == shown.scale && root == rootShown && litNow == lit && degreeNow == degree && nodeNow == node)
         return;
+    setTooltip (p.harmony.fromNodes ? "The chord a node has chosen" : "Drag to change a chord");
     shown = p;
     rootShown = root;
-    lit = playing;
+    lit = litNow;
+    degree = degreeNow;
+    node = nodeNow;
     repaint();
 }
 
@@ -279,6 +288,26 @@ void ChordSteps::paint (juce::Graphics& g)
 {
     const auto& p = paletteOf (*this);
     const auto& h = shown.harmony;
+    if (h.fromNodes)
+    {
+        const auto area = getLocalBounds();
+        g.setColour (p.line);
+        g.drawRect (area);
+        if (degree < 0)
+        {
+            g.setColour (p.dim);
+            g.setFont (labelFont());
+            g.drawText ("A CHORD OR BASS WIRE", area.withTrimmedBottom (18), juce::Justification::centred, false);
+            g.drawText ("STARTS THESE", area.withTrimmedTop (18), juce::Justification::centred, false);
+            return;
+        }
+        g.setColour (p.node[(size_t) node]);
+        g.fillRect (area.withWidth (area.getHeight()).withSizeKeepingCentre (18, 18));
+        g.setColour (p.text);
+        g.setFont (font (Face::Display, 30.0f));
+        g.drawText (chordName (shown, degree, rootShown), area.withTrimmedLeft (area.getHeight()), juce::Justification::centredLeft, false);
+        return;
+    }
     const auto highest = scales[(size_t) shown.scale].count - 1;
     for (int i = 0; i < maxChords; ++i)
     {
@@ -294,7 +323,7 @@ void ChordSteps::paint (juce::Graphics& g)
         g.fillRect (cell.withTop (cell.getBottom() - level));
         g.setColour (playing ? p.text : p.dim);
         g.setFont (labelFont());
-        g.drawText (chordName (shown, i, rootShown), left, getHeight() - nameHeight, right - left, nameHeight, juce::Justification::centred, false);
+        g.drawText (chordName (shown, degreeOf (shown.scale, h, i), rootShown), left, getHeight() - nameHeight, right - left, nameHeight, juce::Justification::centred, false);
     }
 }
 
@@ -305,7 +334,7 @@ void ChordSteps::setFrom (const juce::MouseEvent& e)
     processor.edit ([&] (Patch& p)
     {
         const auto highest = scales[(size_t) p.scale].count - 1;
-        if (i < p.harmony.count)
+        if (i < p.harmony.count && ! p.harmony.fromNodes)
             p.harmony.degrees[(size_t) i] = juce::jlimit (0, highest, juce::roundToInt ((float) (height - e.y) / (float) height * (float) highest));
     });
 }
@@ -337,7 +366,7 @@ ChordPane::ChordPane (Processor& p)
             [] (Patch& x, double v) { x.harmony.lift = juce::roundToInt (v); }, [] (const Patch& x) { return x.harmony.lift == 0 ? juce::String ("0") : "+" + juce::String (x.harmony.lift) + " oct"; }),
       follow (p, "Follow", 0.0, 1.0, 0.0, 0.0, [] (const Patch& x) { return x.harmony.follow; },
               [] (Patch& x, double v) { x.harmony.follow = (float) v; }, [] (const Patch& x) { return percentText (x.harmony.follow); }),
-      spread ({ "Close", "Open" }, "Spread")
+      source ({ "Nodes", "Steps" }, "Chords come from"), spread ({ "Close", "Open" }, "Spread")
 {
     setInterceptsMouseClicks (false, true); // the section's dice and lock sit in its corner
     count.setTooltip ("Chords before it comes round");
@@ -351,16 +380,20 @@ ChordPane::ChordPane (Processor& p)
     follow.setTooltip ("Melody notes that join the chord");
     spread.setTooltip ("Close together or spread out");
     spread.onPick = [&p] (int i) { p.edit ([&] (Patch& x) { x.harmony.open = i == 1; }); };
-    for (auto* c : std::initializer_list<juce::Component*> { &steps, &count, &lasts, &voices, &spread, &chordStrikes, &chordHold, &bassStrikes, &bassHold, &lift, &follow })
+    source.setTooltip ("Nodes choose the chords, or steps do");
+    source.onPick = [&p] (int i) { p.edit ([&] (Patch& x) { x.harmony.fromNodes = i == 0; }); };
+    for (auto* c : std::initializer_list<juce::Component*> { &source, &steps, &count, &lasts, &voices, &spread, &chordStrikes, &chordHold, &bassStrikes, &bassHold, &lift, &follow })
         addAndMakeVisible (c);
 }
 
-void ChordPane::refresh (const Patch& p, int root, int playing)
+void ChordPane::refresh (const Patch& p, int root, bool playing)
 {
     steps.refresh (p, root, playing);
     for (auto* d : { &count, &lasts, &voices, &chordStrikes, &chordHold, &bassStrikes, &bassHold, &lift, &follow })
         d->refresh (p);
     spread.setSelected (p.harmony.open ? 1 : 0);
+    source.setSelected (p.harmony.fromNodes ? 0 : 1);
+    count.setAlpha (p.harmony.fromNodes ? 0.4f : 1.0f);
     const auto chord = p.has (Part::Chord), bass = p.has (Part::Bass);
     for (auto* c : std::initializer_list<juce::Component*> { &voices, &spread, &chordStrikes, &chordHold })
         c->setAlpha (chord ? 1.0f : 0.4f);
@@ -390,7 +423,9 @@ void ChordPane::paint (juce::Graphics& g)
 void ChordPane::resized()
 {
     auto area = getLocalBounds();
-    steps.setBounds (area.removeFromLeft (324).withTrimmedLeft (6));
+    source.setBounds (area.removeFromLeft (110).withTrimmedLeft (6).withSizeKeepingCentre (104, 22));
+    area.removeFromLeft (10);
+    steps.setBounds (area.removeFromLeft (204));
     area.removeFromLeft (10);
     area = area.withTrimmedTop (16).withHeight (66);
     constexpr int dial = 65;

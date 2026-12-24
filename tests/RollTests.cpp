@@ -226,6 +226,41 @@ TEST (backing, "rolls bring a chord and a bass, and their wires are hit often en
     CHECK ((int) progressions.size() > all * 3 / 4);
 }
 
+TEST (fullChords, "most strikes of the chord and the bass are played")
+{
+    std::array<int, numParts> played {}, all {};
+    int patchy = 0;
+    constexpr int rolls = 300;
+    constexpr double beats = 64.0;
+    for (int n = 0; n < rolls; ++n)
+    {
+        const auto p = makeRoll (n * 31, startingPatch(), {}, {});
+        Engine e;
+        e.prepare (48000.0);
+        std::array<std::set<long long>, numParts> times;
+        for (long long at = 0; at < (long long) (beats * 24000.0); at += 4096)
+        {
+            e.process ({ (double) at / 24000.0, 120.0, true }, {}, p, nullptr, 0, 4096);
+            for (int i = 0; i < e.numEvents(); ++i)
+                if (const auto& event = e.events()[i]; event.on)
+                    times[(size_t) event.part].insert (at + event.sample);
+        }
+        const auto& h = p.harmony;
+        for (const auto part : { Part::Chord, Part::Bass })
+        {
+            const auto strikes = (int) (beats / chordBeats[(size_t) h.lasts]) * strikesPerChord[(size_t) (part == Part::Chord ? h.chordStrikes : h.bassStrikes)];
+            const auto got = std::min (strikes, (int) times[(size_t) part].size());
+            all[(size_t) part] += strikes;
+            played[(size_t) part] += got;
+            patchy += part == Part::Chord && got * 4 < strikes * 3 ? 1 : 0;
+        }
+    }
+    const auto percent = [&] (Part part) { return 100 * played[(size_t) part] / all[(size_t) part]; };
+    if (printStats)
+        std::printf ("      %d%% of chord strikes and %d%% of bass strikes are played, %d of %d rolls miss over a quarter\n", percent (Part::Chord), percent (Part::Bass), patchy, rolls);
+    CHECK (percent (Part::Chord) >= 85 && percent (Part::Bass) >= 75);
+}
+
 TEST (settings, "Random keeps to its settings")
 {
     const auto base = startingPatch();

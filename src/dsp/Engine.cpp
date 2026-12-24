@@ -26,7 +26,7 @@ void Engine::emit (const NoteEvent& e)
 void Engine::end (int pitch, int64_t sample)
 {
     auto& s = sounding[(size_t) pitch];
-    emit ({ (int) sample, false, pitch, 0, s.node, 0 });
+    emit ({ (int) sample, false, pitch, 0, s.node, 0, s.part });
     s = {};
     --numSounding;
 }
@@ -247,7 +247,7 @@ void Engine::play (const Settings& settings, const Patch& patch, const NoteIn* n
                     end (other, due);
         s = { true, due + w.length, due, w.node, w.part };
         ++numSounding;
-        emit ({ (int) due, true, pitch, w.velocity, w.node, w.length });
+        emit ({ (int) due, true, pitch, w.velocity, w.node, w.length, w.part });
     }
     for (; received < numNotesIn; ++received)
         latch = notesIn[received].note;

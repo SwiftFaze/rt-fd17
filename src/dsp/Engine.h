@@ -25,6 +25,7 @@ struct NoteEvent
     bool on = false;
     int pitch = 60, velocity = 100, node = 0;
     int64_t length = 0; // samples it's meant to last
+    Part part = Part::Melody;
 };
 
 struct Hit { int node = 0, wire = 0; float where = 0.0f; }; // for the window

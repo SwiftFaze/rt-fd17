@@ -20,7 +20,7 @@ struct Locks // what Random leaves alone, by Section
     bool operator[] (Section s) const { return on[(size_t) s]; }
 };
 
-struct Density { int least = 4, most = 32; }; // notes a bar
+struct Density { int least = 2, most = 8; }; // notes a bar
 inline constexpr int highestDensity = 64;
 
 // How Random goes about it: the settings page.
@@ -34,9 +34,9 @@ enum class Item
     Quantize, Strength, Length, Motion, VelocityMin, VelocityMax, // by NoteControl
     Source, Progression, ChordCount, Lasts, Voices, Spread, ChordStrikes, ChordHold, BassStrikes, BassHold, Lift, Follow,
     Bunch, Solo, Loose,
-    RailWidth
+    RailWidth, Speed
 };
-inline constexpr int numItems = 40;
+inline constexpr int numItems = 41;
 
 enum class Often { Never, Sometimes, Always };
 struct RollSettings
@@ -46,23 +46,24 @@ struct RollSettings
         int low, high;
         bool operator== (const Range& o) const { return low == o.low && high == o.high; }
     };
-    Range nodes { 4, 12 }, wires { 2, 5 };
+    Range nodes { 4, 12 }, wires { 1, 4 };
     std::array<bool, 3> waves { true, true, true };            // by Wave
     int bend = 1;                                              // Surge and Swell: less, normal, more
-    Often spin = Often::Sometimes, bunches = Often::Always;
+    Often spin = Often::Sometimes, bunches = Often::Never;
     int railWidth = 1;                                         // of the melody's: narrow, mixed, wide
     Range octaves { -2, 2 };                                   // of the node pitches, from the root
     Often chords = Often::Never, bass = Often::Sometimes;      // rails of their own
     Range voices { 3, 4 };
     std::array<bool, chordBeats.size()> lasts { false, true, true, false };
     int source = 0;                                            // of the chords: the nodes, either, the progression
-    std::array<bool, numItems> changes = allOn();              // by Item. The rest stay as they are
+    std::array<bool, numItems> changes = usual();              // by Item. The rest stay as they are
 
     bool operator[] (Item i) const { return changes[(size_t) i]; }
-    static std::array<bool, numItems> allOn()
+    static std::array<bool, numItems> usual()
     {
         std::array<bool, numItems> all;
         all.fill (true);
+        all[(size_t) Item::Speed] = false; // slow rolls are only for those who ask
         return all;
     }
 
@@ -74,11 +75,12 @@ struct RollSettings
 };
 RollSettings tidied (RollSettings); // anything out of range brought back into it
 
-// The NOTES controls, as their host parameters have them.
-enum class NoteControl { Quantize, Strength, Length, Motion, VelocityMin, VelocityMax };
+// The host parameters that belong to a sound: the NOTES controls, then Speed and Transpose.
+enum class NoteControl { Quantize, Strength, Length, Motion, VelocityMin, VelocityMax, Speed, Transpose };
+inline constexpr int numNoteControls = 8;
 struct NoteControls
 {
-    std::array<float, 6> value { 5.0f, 1.0f, 3.0f, 0.0f, 30.0f, 120.0f };
+    std::array<float, numNoteControls> value { 5.0f, 1.0f, 9.0f, 0.0f, 30.0f, 120.0f, 0.0f, 0.0f };
     float operator[] (NoteControl c) const { return value[(size_t) c]; }
     float& operator[] (NoteControl c) { return value[(size_t) c]; }
     bool operator== (const NoteControls& o) const // hosts round
@@ -86,7 +88,8 @@ struct NoteControls
         return std::equal (value.begin(), value.end(), o.value.begin(), [] (float a, float b) { return std::abs (a - b) < 1.0e-3f; });
     }
 };
-NoteControls rollNotes (int number, const NoteControls& base = {}, const RollSettings& = {});
+// NOTES' lock keeps its controls and MOTION's keeps Speed. Transpose is never rolled.
+NoteControls rollNotes (int number, const NoteControls& base = {}, const RollSettings& = {}, const Locks& = {});
 
 // The sound with this catalogue number: its motion, wires, pitches, chords, scale and root,
 // apart from what is locked. Every part of it is drawn by itself, with no templates. It is

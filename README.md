@@ -26,16 +26,19 @@ field, and Escape brings the rest back.
 **Locking on.** Click a node, in the field or by its note in PITCH, and a reticle follows it. Its
 box has its pitch and mute, and what all notes share: Grid and Pull bring them to the
 beat, Length is a note value, By Speed makes faster nodes play shorter notes, and Velocity is a
-range from quiet to loud. Escape lets go.
+range from quiet to loud. The arrows go to the
+next node and the one before. Escape lets go.
 
 **Rails.** **+ Rail** adds one, up to eight. Click one to open its box and get
 its two handles: drag those to widen it, or its middle to move it. The wider it is, the longer
 a note holds. Pitch is added to every note played on it, Chance sets how often it answers,
 Ring how long its notes last after the node has left, and Plays From whether it listens to
-both sides or one. The corner button turns it upright or level, and Delete removes it. Wires in
+both sides or one. The dice beside **+ Rail** rolls only the rails and keeps everything else, and the lock keeps
+them from Random. The corner button turns it upright or level, and Delete removes it. Wires in
 projects from before rails still play as they did, and that button makes a rail of one.
 
-**Bunches.** Bunch sets how many nodes travel together, one just behind the other. They reach a
+**Bunches.** Nodes go their own ways, and long notes that overlap make the harmony. For struck
+chords, Bunch sets how many nodes travel together, one just behind the other. They reach a
 rail almost at once, so single notes make a chord. Loose is how far apart they strike, and
 Grid moves the whole chord, never the notes in it. The first few nodes, set by Solo, stay
 on their own for the melody. Lift takes those up in octaves.
@@ -62,7 +65,7 @@ lands right away or on the next beat or bar, and what it draws from. It also lis
 control: lit ones Random changes, and a click makes it leave one alone. Each
 section has a dice for itself and a lock that keeps Random away. The scale and the root have
 locks of their own, on to begin with: open them and Random, or the dice in PITCH, changes the
-key too. Left and right arrows go back and forward, `F` keeps a favourite, and the circular
+key too. Left and right arrows go back and forward, `F` keeps a favourite with everything as it is, and the circular
 arrow starts over.
 
 **Automation.** Automate **Random** to roll from the song. The same place in the song always

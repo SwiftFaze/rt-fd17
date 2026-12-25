@@ -20,7 +20,7 @@ const std::array<Shelf, 6> shelves { {
     { "ROLL", Section::Motion, { "NOTES A BAR", "A ROLL LANDS" }, {} },
     { "MOTION", Section::Motion, { "NODES", "NODES IN BUNCHES", "WAVES", "SURGE AND SWELL", "SPIN" },
       { { "Wave", Item::Wave }, { "Freq", Item::Freq }, { "Phase", Item::Phase }, { "Vary", Item::Vary }, { "Amp", Item::Amp }, { "Surge", Item::Surge }, { "Swell", Item::Swell },
-        { "Spin", Item::Spin }, { "Nodes", Item::NodeCount }, { "Bunch", Item::Bunch }, { "Solo", Item::Solo }, { "Loose", Item::Loose } } },
+        { "Spin", Item::Spin }, { "Nodes", Item::NodeCount }, { "Bunch", Item::Bunch }, { "Solo", Item::Solo }, { "Loose", Item::Loose }, { "Speed", Item::Speed } } },
     { "RAILS", Section::Wires, { "RAILS IN ALL", "MELODY RAIL WIDTH" },
       { { "Number", Item::WireCount }, { "Place", Item::Place }, { "Part", Item::Parts }, { "Pitch", Item::WirePitch }, { "Chance", Item::Chance }, { "Ring", Item::WireLength }, { "Direction", Item::WireDirection }, { "Width", Item::RailWidth } } },
     { "PITCH", Section::Pitch, { "OCTAVES ROUND ROOT" }, { { "Pitches", Item::NodePitch }, { "Mutes", Item::Mutes } } },
@@ -302,7 +302,7 @@ void SettingsPage::paint (juce::Graphics& g)
     g.drawText ("LIT: RANDOM CHANGES IT. CLICK TO SWITCH", changesLeft, 0, getWidth() - changesLeft, headerHeight, juce::Justification::centredLeft, false);
     g.setColour (p.dim);
     const auto last = shelfArea ((int) shelves.size() - 1, getWidth());
-    g.drawText ("RANDOM NEVER CHANGES SYNC, TRANSPOSE, SPEED, FREE OR RUN", left, last.getBottom() + gap, getWidth() - 320, controlHeight, juce::Justification::centredLeft, false);
+    g.drawText ("RANDOM NEVER CHANGES SYNC, TRANSPOSE, FREE OR RUN", left, last.getBottom() + gap, getWidth() - 320, controlHeight, juce::Justification::centredLeft, false);
     g.setColour (p.text);
     g.drawText (juce::String (juce::roundToInt (density.low())) + " TO " + juce::String (juce::roundToInt (density.high())),
                 density.getBounds().translated (density.getWidth() + gap, 0).withWidth (120), juce::Justification::centredLeft, false);

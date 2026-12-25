@@ -18,7 +18,7 @@ inline constexpr auto velocityMin = "vel_min", velocityMax = "vel_max";
 inline constexpr std::array<double, 8> gridBeats { 0.0, 1.0, 2.0 / 3.0, 0.5, 1.0 / 3.0, 0.25, 1.0 / 6.0, 0.125 };
 inline constexpr std::array<double, 11> lengthBeats { 0.0625, 0.125, 0.1875, 0.25, 0.375, 0.5, 0.75, 1.0, 1.5, 2.0, 4.0 };
 
-inline constexpr std::array<const char*, 6> noteIds { id::quantize, id::strength, id::length, id::motion, id::velocityMin, id::velocityMax }; // by NoteControl
+inline constexpr std::array<const char*, numNoteControls> noteIds { id::quantize, id::strength, id::length, id::motion, id::velocityMin, id::velocityMax, id::speed, id::transpose }; // by NoteControl
 
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
@@ -51,7 +51,20 @@ struct Sound
     Patch patch;
     NoteControls notes;
     bool hasNotes = true; // favourites from before Random rolled NOTES have none
-    bool operator== (const Sound& o) const { return patch == o.patch && (! hasNotes || ! o.hasNotes || notes == o.notes); }
+    bool free = false, run = false;
+    bool hasPlay = true;  // nor, from before favourites kept everything, Speed, Transpose, Free and Run
+
+    // Free and Run are how it's played, and don't make it another sound.
+    bool operator== (const Sound& o) const
+    {
+        if (! (patch == o.patch))
+            return false;
+        auto theirs = o.notes;
+        if (! hasPlay || ! o.hasPlay)
+            for (const auto c : { NoteControl::Speed, NoteControl::Transpose })
+                theirs[c] = notes[c];
+        return ! hasNotes || ! o.hasNotes || notes == theirs;
+    }
 };
 std::unique_ptr<juce::XmlElement> toXml (const Sound&); // a patch with its notes inside
 Sound soundFromXml (const juce::XmlElement&);

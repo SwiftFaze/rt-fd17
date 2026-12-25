@@ -303,24 +303,68 @@ float struckTogether (const RollSettings& settings, int rolls)
     return 100.0f * (float) together / (float) std::max (1, all);
 }
 
+// Whether one node goes where the other went, at most four beats before.
+bool follows (const Patch& p, int a, int b)
+{
+    Motion m;
+    m.restart (p, 1.0, 120.0);
+    for (double lag = 0.0; lag <= 4.0; lag += 0.125)
+    {
+        double apart = 0.0;
+        for (double beat = 4.0; beat < 64.0; beat += 0.25)
+        {
+            const auto now = m.at (p, a, beat), then = m.at (p, b, beat - lag);
+            apart += std::hypot (now.x - then.x, now.y - then.y);
+        }
+        if (apart / 240.0 < 0.2)
+            return true;
+    }
+    return false;
+}
+
+TEST (ownWays, "nodes go their own ways, and keep moving however few notes are wanted")
+{
+    int nodes = 0, following = 0, slow = 0;
+    constexpr int rolls = 300;
+    for (int n = 0; n < rolls; ++n)
+    {
+        const auto p = makeRoll (n * 31, startingPatch(), {}, {});
+        CHECK (p.bunch == 1 && p.x.ownPaths && p.y.ownPaths);
+        for (int a = 0; a < p.nodeCount; ++a, ++nodes)
+        {
+            auto any = false;
+            for (int b = 0; b < p.nodeCount && ! any; ++b)
+                any = a != b && follows (p, a, b);
+            following += any ? 1 : 0;
+        }
+        slow += std::min (cycleBeats[(size_t) cycleIndex (p.x.freq)], cycleBeats[(size_t) cycleIndex (p.y.freq)]) > 16.0 ? 1 : 0;
+    }
+    if (printStats)
+        std::printf ("      %d%% of nodes follow another, %d of %d rolls crawl\n", 100 * following / nodes, slow, rolls);
+    CHECK (following * 100 <= nodes * 10);
+    CHECK (slow * 100 <= rolls * 3);
+}
+
 TEST (chordsHappen, "bunches turn single notes into chords")
 {
-    RollSettings apart;
-    apart.bunches = Often::Never;
-    const auto with = struckTogether ({}, 200), without = struckTogether (apart, 200);
+    RollSettings bunched;
+    bunched.bunches = Often::Always;
+    const auto with = struckTogether (bunched, 200), without = struckTogether ({}, 200);
     if (printStats)
         std::printf ("      %.0f%% of notes are struck with two others or more, %.0f%% without bunches\n", with, without);
-    CHECK (with >= 60.0f && with > without + 25.0f);
+    CHECK (with >= 50.0f && with > without + 25.0f);
 }
 
 TEST (bunchPitches, "a bunch is a low note with a chord around the root, and the melody is over it")
 {
     auto base = startingPatch();
+    RollSettings bunched;
+    bunched.bunches = Often::Always;
     for (const auto scale : { 0, 2, 3, 8, 11 })
         for (int n = 0; n < 500; ++n)
         {
             base.scale = scale;
-            const auto p = makeRoll (n, base, locked ({ Section::Scale, Section::Root }), {});
+            const auto p = makeRoll (n, base, locked ({ Section::Scale, Section::Root }), {}, bunched);
             const auto count = scales[(size_t) scale].count;
             for (int i = 0; i < maxNodes; ++i)
             {
@@ -441,11 +485,11 @@ TEST (items, "Random leaves alone each thing it's told to, and only that")
     from.harmony.fromNodes = false;
     from.harmony.lift = 0;
     from.spin = 11;
-    const NoteControls odd { { 1.0f, 0.123f, 0.0f, 0.456f, 3.0f, 5.0f } };
+    const NoteControls odd { { 1.0f, 0.123f, 0.0f, 0.456f, 3.0f, 5.0f, -0.789f, 7.0f } };
     for (int i = 0; i < numItems; ++i)
     {
         RollSettings only, without; // the one thing, and everything but
-        only.chords = only.bass = without.chords = without.bass = Often::Sometimes;
+        only.chords = only.bass = without.chords = without.bass = only.bunches = without.bunches = Often::Sometimes;
         only.changes.fill (false);
         only.changes[(size_t) i] = true;
         without.changes[(size_t) i] = false;
@@ -458,9 +502,9 @@ TEST (items, "Random leaves alone each thing it's told to, and only that")
             for (int other = 0; other < numItems; ++other)
                 CHECK (other == i || same ((Item) other, a, from));
             const auto x = rollNotes (n, odd, only), y = rollNotes (n, odd, without);
-            for (int c = 0; c < 6; ++c)
+            for (int c = 0; c < numNoteControls; ++c)
             {
-                const auto isThis = c + (int) Item::Quantize == i;
+                const auto isThis = c <= (int) NoteControl::VelocityMax ? c + (int) Item::Quantize == i : c == (int) NoteControl::Speed && i == (int) Item::Speed;
                 CHECK ((isThis ? y : x).value[(size_t) c] == odd.value[(size_t) c]);
                 changed = changed || (isThis && x.value[(size_t) c] != odd.value[(size_t) c]);
             }

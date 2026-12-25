@@ -48,7 +48,7 @@ void rollMotion (Patch& p, const RollSettings& settings, Rng& r)
         for (auto* bend : { &lfo->fm, &lfo->am })
             if (r.uniform() < bent[settings.bend])
                 *bend = between (r, 0.1f, furthest[settings.bend]);
-        setSpeed (*lfo, r.range (3, 8));
+        setSpeed (*lfo, r.range (4, 9));
     }
     p.spin = comesUp (r, settings.spin) ? r.range (1, 9) * (oneIn (r, 2) ? 1 : -1) : 0;
     p.bunch = comesUp (r, settings.bunches) ? r.range (3, 5) : 1;
@@ -72,7 +72,10 @@ void keepMotion (Patch& p, const Patch& base, const RollSettings& settings)
         keep (Item::Surge, &AxisLfo::fm);
         keep (Item::Swell, &AxisLfo::am);
         if (! settings[Item::Wave] && ! settings[Item::Surge] && ! settings[Item::Swell])
+        {
             lfo.seed = was.seed;
+            lfo.ownPaths = was.ownPaths;
+        }
     }
     if (! settings[Item::Spin])
         p.spin = base.spin;
@@ -266,44 +269,68 @@ void rollChords (Patch& p, const RollSettings& settings, Rng& r)
     keep (Item::Follow, &Harmony::follow);
 }
 
-// Brings a sound towards wanted times as many notes. Speed first, then wires and nodes.
-void adjust (Patch& p, const Patch& base, const Locks& locks, const RollSettings& settings, float wanted, Rng& r)
+// Brings a sound towards wanted times as many notes. More come from speed first, then nodes
+// and rails. Fewer come from fewer rails, played from one side, and then fewer nodes: the
+// nodes only slow down to a crawl when nothing else is left.
+void adjust (Patch& p, const Patch& base, const Locks& locks, const RollSettings& settings, float wanted, bool isLast, Rng& r)
 {
     wanted = std::clamp (wanted, 0.02f, 16.0f);
+    // Only the melody's rails.
+    const auto isMelody = [&p] (int w) { return p.wires[(size_t) w].part == Part::Melody; };
+    auto melody = (int) std::count_if (p.wires.begin(), p.wires.begin() + p.wireCount, [] (const Wire& w) { return w.part == Part::Melody; });
+    if (! locks[Section::Wires] && melody > 0)
+    {
+        while (settings[Item::WireCount] && melody > 1 && p.wireCount > settings.wires.low && wanted < 0.7f)
+        {
+            auto last = p.wireCount - 1;
+            while (! isMelody (last))
+                --last;
+            std::copy (p.wires.begin() + last + 1, p.wires.begin() + p.wireCount, p.wires.begin() + last);
+            wanted *= (float) melody / (float) (melody - 1);
+            --melody;
+            --p.wireCount;
+        }
+        for (int w = 0; w < p.wireCount && settings[Item::WireDirection] && wanted < 0.7f; ++w)
+            if (isMelody (w) && p.wires[(size_t) w].direction == Direction::Both)
+            {
+                p.wires[(size_t) w].direction = oneIn (r, 2) ? Direction::Forward : Direction::Backward;
+                wanted *= 1.0f + 1.0f / (float) melody;
+            }
+    }
     if (! locks[Section::Motion])
     {
+        constexpr double slowest = 12.0; // beats a cycle
+        const auto canCrawl = isLast || locks[Section::Wires];
         auto reached = 1.0f;
         for (auto* lfo : { &p.x, &p.y })
         {
             if (! settings[Item::Freq])
                 break;
-            const auto before = lfo->sync ? 1.0 / cycleBeats[(size_t) cycleIndex (lfo->freq)] : freeHz (lfo->freq);
+            const auto rate = [lfo] { return lfo->sync ? 1.0 / cycleBeats[(size_t) cycleIndex (lfo->freq)] : freeHz (lfo->freq) * 0.5; }; // at 120
+            const auto before = rate();
+            const auto after = canCrawl ? before * wanted : std::max (before * wanted, std::min (before, 1.0 / slowest));
             if (lfo->sync)
             {
                 int best = 0;
                 for (int c = 0; c < (int) cycleBeats.size(); ++c)
-                    if (std::abs (std::log (1.0 / cycleBeats[(size_t) c] / (before * wanted))) < std::abs (std::log (1.0 / cycleBeats[(size_t) best] / (before * wanted))))
+                    if (std::abs (std::log (1.0 / cycleBeats[(size_t) c] / after)) < std::abs (std::log (1.0 / cycleBeats[(size_t) best] / after)))
                         best = c;
                 lfo->freq = freqOfCycle (best);
             }
             else
-                lfo->freq = std::clamp (lfo->freq + (float) (std::log ((double) wanted) / std::log (400.0)), 0.0f, 1.0f);
-            const auto after = lfo->sync ? 1.0 / cycleBeats[(size_t) cycleIndex (lfo->freq)] : freeHz (lfo->freq);
-            reached *= std::sqrt ((float) (after / before));
+                lfo->freq = std::clamp (lfo->freq + (float) (std::log (after / before) / std::log (400.0)), 0.0f, 1.0f);
+            reached *= std::sqrt ((float) (rate() / before));
         }
         wanted /= reached;
-        if (wanted > 1.3f && settings[Item::NodeCount] && p.nodeCount < settings.nodes.high)
+        if (settings[Item::NodeCount] && ((wanted > 1.3f && p.nodeCount < settings.nodes.high) || (wanted < 0.7f && p.nodeCount > settings.nodes.low)))
         {
-            const auto n = std::min (settings.nodes.high, (int) std::ceil ((float) p.nodeCount * wanted));
+            const auto n = std::clamp ((int) std::ceil ((float) p.nodeCount * wanted), settings.nodes.low, settings.nodes.high);
             wanted *= (float) p.nodeCount / (float) n;
             p.nodeCount = n;
         }
     }
     if (locks[Section::Wires])
         return;
-    // Only the melody's.
-    const auto isMelody = [&p] (int w) { return p.wires[(size_t) w].part == Part::Melody; };
-    auto melody = (int) std::count_if (p.wires.begin(), p.wires.begin() + p.wireCount, [] (const Wire& w) { return w.part == Part::Melody; });
     if (wanted > 1.3f)
     {
         for (int w = 0; w < p.wireCount; ++w)
@@ -324,21 +351,9 @@ void adjust (Patch& p, const Patch& base, const Locks& locks, const RollSettings
         }
     }
     else if (wanted < 0.75f)
-    {
-        while (settings[Item::WireCount] && melody > 1 && p.wireCount > settings.wires.low && wanted < 0.6f)
-        {
-            auto last = p.wireCount - 1;
-            while (! isMelody (last))
-                --last;
-            std::copy (p.wires.begin() + last + 1, p.wires.begin() + p.wireCount, p.wires.begin() + last);
-            wanted *= (float) melody / (float) (melody - 1);
-            --melody;
-            --p.wireCount;
-        }
         for (int w = 0; w < p.wireCount; ++w)
             if (isMelody (w) && settings[Item::Chance])
                 p.wires[(size_t) w].chance = std::max (0.1f, p.wires[(size_t) w].chance * std::min (1.0f, wanted));
-    }
 }
 
 constexpr int countBars = 8, countSteps = countBars * 4 * 12; // twelve looks a beat
@@ -548,7 +563,7 @@ Patch makeRoll (int number, const Patch& base, const Locks& locks, const Density
                 best = p;
             }
             if (tries < 3)
-                adjust (p, base, locks, settings, middle / std::max (0.1f, notes), r);
+                adjust (p, base, locks, settings, middle / std::max (0.1f, notes), tries == 2, r);
         }
     }
     return best;
@@ -573,22 +588,25 @@ Patch rollSection (int number, const Patch& base, Section section, const Locks& 
     return makeRoll (number, from, others, density, settings);
 }
 
-NoteControls rollNotes (int number, const NoteControls& base, const RollSettings& settings)
+NoteControls rollNotes (int number, const NoteControls& base, const RollSettings& settings, const Locks& locks)
 {
     Rng r (hashOf ((uint64_t) number, 2, 0x9179));
     NoteControls c;
-    const int grids[] { 0, 0, 3, 3, 4, 5, 5, 5, 5, 6 }; // mostly eighths and sixteenths, or none at all
-    c[NoteControl::Quantize] = (float) grids[r.range (0, 9)];
-    c[NoteControl::Strength] = r.range (0, 2) == 0 ? 1.0f : 0.4f + 0.6f * r.uniform(); // most lean on the grid without sitting on it
-    const int lengths[] { 5, 6, 7, 7, 8, 8, 9, 9, 10 }; // long enough to ring into each other
-    c[NoteControl::Length] = (float) lengths[r.range (0, 8)];
+    c[NoteControl::Quantize] = r.range (0, 4) == 0 ? 3.0f : 5.0f; // sixteenths, or now and then eighths
+    c[NoteControl::Strength] = 1.0f;
+    const int lengths[] { 7, 8, 8, 9, 9, 9, 10, 10 }; // a beat to a bar: long enough to ring into each other
+    c[NoteControl::Length] = (float) lengths[r.range (0, 7)];
     c[NoteControl::Motion] = r.range (0, 1) == 0 ? r.uniform() : 0.0f;
     const auto low = r.range (15, 75);
     c[NoteControl::VelocityMin] = (float) low;
     c[NoteControl::VelocityMax] = (float) r.range (std::min (120, low + 25), 127);
-    for (size_t i = 0; i < c.value.size(); ++i)
-        if (! settings.changes[(size_t) Item::Quantize + i])
+    c[NoteControl::Speed] = -2.0f * r.uniform(); // a quarter to full
+    for (size_t i = 0; i <= (size_t) NoteControl::VelocityMax; ++i)
+        if (locks[Section::Notes] || ! settings.changes[(size_t) Item::Quantize + i])
             c.value[i] = base.value[i];
+    if (locks[Section::Motion] || ! settings[Item::Speed])
+        c[NoteControl::Speed] = base[NoteControl::Speed];
+    c[NoteControl::Transpose] = base[NoteControl::Transpose];
     return c;
 }
 

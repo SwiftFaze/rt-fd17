@@ -19,7 +19,7 @@ float distanceTo (juce::Point<float> p, juce::Point<float> a, juce::Point<float>
 }
 
 Field::Field (Processor& p)
-    : processor (p), view ({ "3D", "Front" }, "View"), add ("+ Rail", "Add a rail"), showUi ("Show UI", "Bring everything back (H)"), opacityDial ("Opacity"),
+    : processor (p), view ({ "3D", "Front" }, "View"), add ("+ Rail", "Add a rail"), showUi ("Show UI", "Bring everything back (H)"), rails (p, Section::Wires, "rails"), opacityDial ("Opacity"),
       frames (this, [this] (double now)
       {
           if (now - lastFrame < 1.0 / 75.0) // 60 frames a second are enough on a faster screen
@@ -49,7 +49,7 @@ Field::Field (Processor& p)
             processor.library.setRailOpacity (railsShown);
     };
     opacityDial.onDragEnd = [this] { processor.library.setRailOpacity (railsShown); };
-    for (auto* c : std::initializer_list<juce::Component*> { &view, &add, &opacityDial })
+    for (auto* c : std::initializer_list<juce::Component*> { &view, &add, &rails.dice, &rails.lock, &opacityDial })
         addAndMakeVisible (c);
     addChildComponent (showUi);
 }
@@ -66,7 +66,9 @@ void Field::resized()
     else
     {
         view.setBounds (14, h - 34, 128, 22);
-        add.setBounds (152, h - 34, 70, 22);
+        rails.dice.setBounds (152, h - 34, 22, 22);
+        rails.lock.setBounds (176, h - 34, 22, 22);
+        add.setBounds (204, h - 34, 70, 22); // last, as it goes when there's no room for more
         opacityDial.setBounds (w - 76, h - 88, 64, 80);
     }
     if (shownWidth <= 0.0f)
@@ -150,6 +152,8 @@ void Field::showChrome()
         c->setVisible (shown > 0.0f && (c != &showUi || alone));
         c->setAlpha (shown);
     }
+    rails.dice.setVisible (! alone);
+    rails.lock.setVisible (! alone);
     add.setVisible (! alone && drawn.wireCount < maxWires);
 }
 

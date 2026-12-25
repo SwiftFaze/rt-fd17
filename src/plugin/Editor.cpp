@@ -29,6 +29,7 @@ Obi::Obi() : Button ("Random")
     setTooltip ("A new pattern (R)");
     setWantsKeyboardFocus (false);
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
+    chevrons.onClick = [this] { if (onStripes) onStripes(); };
     addAndMakeVisible (chevrons);
 }
 
@@ -101,9 +102,21 @@ void Obi::paintButton (juce::Graphics& g, bool over, bool down)
 constexpr float chevronTile = 22.0f;
 
 // Speeds up while the mouse is over, then coasts to a stop.
+Chevrons::Chevrons() : Button ("Theme")
+{
+    setTooltip ("Dark or light");
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
+void Chevrons::mouseEnter (const juce::MouseEvent& e)
+{
+    Button::mouseEnter (e);
+    crawl();
+}
+
 void Chevrons::timerCallback()
 {
-    const auto over = getParentComponent()->isMouseOver();
+    const auto over = getParentComponent()->isMouseOver (true);
     const auto wanted = over ? 0.9f : 0.0f;
     speed += (wanted - speed) * 0.12f;
     offset = std::fmod (offset + speed, chevronTile);
@@ -115,7 +128,7 @@ void Chevrons::timerCallback()
     }
 }
 
-void Chevrons::paint (juce::Graphics& g)
+void Chevrons::paintButton (juce::Graphics& g, bool, bool)
 {
     const auto& p = paletteOf (*this);
     g.setColour (p.on);
@@ -168,6 +181,7 @@ Panel::Panel (Processor& p)
     forward.onClick = [this] { processor.goForward(); };
     star.onClick = [this]
     {
+        shown = processor.shownSound();
         processor.library.toggleFavourite (shown);
         shownIsFavourite = processor.library.isFavourite (shown);
     };
@@ -175,6 +189,11 @@ Panel::Panel (Processor& p)
     reset.onClick = [this] { processor.reset(); };
     gear.onClick = [this] { showSettings (! settingsPage.isVisible()); };
     settingsPage.onClose = [this] { showSettings (false); };
+    obi.onStripes = [this]
+    {
+        settingsPage.onLight (! processor.library.lightTheme());
+        refresh();
+    };
     settingsPage.onLight = [this] (bool light)
     {
         processor.library.setLightTheme (light);
@@ -215,7 +234,7 @@ void Panel::refresh()
     if (rollQueued && ! processor.isLanding())
         startRoll();
     const auto patch = processor.shownPatch();
-    if (const Sound now { patch, processor.shownNotes() }; ! (now == shown))
+    if (const auto now = processor.shownSound(); ! (now == shown))
     {
         if (patch.number != shown.patch.number)
         {
@@ -230,6 +249,7 @@ void Panel::refresh()
     forward.setEnabled (processor.canGoForward());
     star.setIcon (shownIsFavourite ? Icon::StarFilled : Icon::Star);
     star.setTooltip (shownIsFavourite ? "Remove from favourites (F)" : "Add to favourites (F)");
+    field.refreshButtons();
     history.refresh();
     dragOut.refresh();
     motion.refresh();
@@ -245,6 +265,7 @@ void Panel::refresh()
         d->refresh (patch);
     for (auto* d : { &solo, &loose })
         d->setUsable (patch.bunch > 1);
+    speed.show (shown.notes[NoteControl::Speed]);
     settingsPage.refresh();
     chords.refresh (patch, transposed >= 0 ? transposed : patch.root);
 }

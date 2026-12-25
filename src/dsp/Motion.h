@@ -62,7 +62,7 @@ inline double waveAt (Wave wave, double cycles)
 struct Swing
 {
     Swing (const AxisLfo& l, int axis, int group, float howFar = 1.0f)
-        : lfo (l), amp (l.amp * howFar), path (Drift::stream (l.seed, axis, 0)), speeds (Drift::stream (l.seed, axis, 100 + group)), swings (Drift::stream (l.seed, axis, 200 + group)) {}
+        : lfo (l), amp (l.amp * howFar), path (Drift::stream (l.seed, axis, l.ownPaths ? 300 + group : 0)), speeds (Drift::stream (l.seed, axis, 100 + group)), swings (Drift::stream (l.seed, axis, 200 + group)) {}
 
     bool isPlain() const { return lfo.wave != Wave::Random && lfo.fm <= 0.0f && lfo.am <= 0.0f; }
 

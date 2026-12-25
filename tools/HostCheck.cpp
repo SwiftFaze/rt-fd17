@@ -295,7 +295,7 @@ void checkRolls (const juce::File& scratch)
         host.play (40);
     }
     const auto bars = host.now / (samplesPerStep * 16.0);
-    check (host.count (true) > 4 * bars && host.count (true) < 32 * bars, "40 rolls played " + juce::String (host.count (true) / bars, 1) + " notes a bar, inside the density range");
+    check (host.count (true) > 2 * bars && host.count (true) < 12 * bars, "40 rolls played " + juce::String (host.count (true) / bars, 1) + " notes a bar, inside the density range");
     for (int i = 0; i < 39; ++i)
         processor.goBack();
     check (processor.shownPatch() == rolled.front() && processor.canGoBack(), "Back goes through them");
@@ -391,6 +391,45 @@ void checkRolls (const juce::File& scratch)
     processor.library.toggleFavourite (processor.shownSound());
     check (! processor.library.isFavourite (processor.shownSound()), "and can be taken out again");
 
+    // A favourite brings back all of it, and Back undoes all of it.
+    {
+        Processor p (scratch);
+        Host h (p, 512);
+        const auto set = [&] (const char* name, float v) { auto* q = p.parameters().getParameter (name); q->setValueNotifyingHost (q->convertTo0to1 (v)); };
+        const auto at = [&] (const char* name) { return p.parameters().getRawParameterValue (name)->load(); };
+        const auto all = [&] (float speed, float transpose, float free, float run) { return std::abs (at (id::speed) - speed) < 0.001f && at (id::transpose) == transpose && at (id::free) == free && at (id::run) == run; };
+        p.roll();
+        set (id::speed, -2.0f);
+        set (id::transpose, 5.0f);
+        set (id::free, 1.0f);
+        set (id::run, 1.0f);
+        const auto kept = soundFromXml (*toXml (p.shownSound()));
+        p.roll();
+        check (all (-2.0f, 5.0f, 1.0f, 1.0f), "a roll leaves Speed, Transpose, Free and Run alone");
+        set (id::speed, 0.0f);
+        set (id::transpose, -3.0f);
+        set (id::free, 0.0f);
+        set (id::run, 0.0f);
+        const auto other = p.shownSound();
+        p.recall (kept);
+        h.play (2);
+        check (p.shownSound() == kept && all (-2.0f, 5.0f, 1.0f, 1.0f), "a favourite brings back Speed, Transpose, Free and Run");
+        p.goBack();
+        check (p.shownSound() == other && all (0.0f, -3.0f, 0.0f, 0.0f), "and Back undoes all of it");
+        p.goBack();
+        check (all (-2.0f, -3.0f, 0.0f, 0.0f), "an earlier sound has its own Speed, and Transpose, Free and Run as last set by hand");
+        auto old = toXml (kept);
+        for (const auto* name : { id::speed, id::transpose, id::free, id::run })
+            old->getChildByName ("Notes")->removeAttribute (name);
+        const auto older = soundFromXml (*old);
+        p.recall (older);
+        check (! older.hasPlay && p.shownPatch() == kept.patch && all (-2.0f, -3.0f, 0.0f, 0.0f), "a favourite from before that leaves them as they are");
+        p.reset();
+        check (all (0.0f, -3.0f, 0.0f, 0.0f), "Reset puts Speed back, and leaves the rest");
+        auto settings = p.rollSettings();
+        check (! settings[Item::Speed], "Random leaves Speed alone at first");
+    }
+
     // Landing on the bar: the old sound plays until then.
     {
         Processor p (scratch), other (scratch);
@@ -430,7 +469,7 @@ void checkRolls (const juce::File& scratch)
             }
             notes = h.notes();
             rolledNotes = ! (p.shownNotes() == NoteControls {});
-            const auto parameterUntouched = p.parameters().getRawParameterValue (id::velocityMin)->load() == 30.0f && p.parameters().getRawParameterValue (id::length)->load() == 3.0f;
+            const auto parameterUntouched = p.parameters().getRawParameterValue (id::velocityMin)->load() == 30.0f && p.parameters().getRawParameterValue (id::length)->load() == NoteControls {}[NoteControl::Length];
             check (parameterUntouched, "it leaves the host's parameters alone");
             if (&notes == &renders[1])
             {
@@ -463,6 +502,18 @@ void checkRolls (const juce::File& scratch)
     check (reopened.shownPatch() == processor.shownPatch() && reopened.locks().on == processor.locks().on
                && reopened.density().least == 7 && reopened.density().most == 21 && reopened.landing() == Landing::Beat,
            "the sound, locks, density and landing are saved");
+
+    // A project from before nodes had paths of their own.
+    {
+        auto xml = juce::parseXML (toXml (processor.shownPatch())->toString().replace ("ownPaths=\"1\"", ""));
+        const auto old = patchFromXml (*xml);
+        check (! old.x.ownPaths && ! old.y.ownPaths, "nodes in an older sound still share a path");
+        const auto settings = [] (const char* text) { return rollSettingsFromXml (juce::parseXML (text).get()); };
+        const auto usual = settings ("<Random bunches=\"always\" wires=\"2 5\" spin=\"never\"/>"), chosen = settings ("<Random bunches=\"sometimes\" wires=\"3 6\"/>"),
+                   kept = settings ("<Random version=\"2\" bunches=\"always\" wires=\"2 5\"/>");
+        check (usual.bunches == Often::Never && usual.wires == RollSettings {}.wires && usual.spin == Often::Never && chosen.bunches == Often::Sometimes && chosen.wires.high == 6
+                   && kept.bunches == Often::Always && kept.wires.high == 5, "old defaults of Random become the new ones, and choices stay");
+    }
 }
 
 // What was played is what comes out as a clip.
@@ -600,6 +651,24 @@ void checkField (Host& host, Processor& processor, fd17::Panel& panel, juce::Aud
     field.setOpacity (1.0f);
     check (processor.library.railOpacity() == 1.0f, "the opacity is kept");
 
+    {
+        const auto count = processor.shownPatch().nodeCount;
+        const auto press = [&] (const char* tip)
+        {
+            panel.refresh();
+            for (auto* box : panel.getChildren())
+                for (auto* c : box->getChildren())
+                    if (auto* b = dynamic_cast<fd17::IconButton*> (c); b != nullptr && box->isVisible() && b->getTooltip() == tip)
+                        b->onClick();
+        };
+        field.lockOn (count - 1);
+        press ("Next node");
+        const auto next = field.target();
+        press ("Previous node");
+        const auto back = field.target();
+        press ("Previous node");
+        check (next == 0 && back == count - 1 && field.target() == juce::jmax (0, count - 2), "the arrows in a node's box go to the next one and back, and round");
+    }
     field.lockOn (7);
     animate (host, panel, 8);
     screenshot (editor, folder.getChildFile ("ui-seeking.png"));
@@ -655,6 +724,33 @@ void checkField (Host& host, Processor& processor, fd17::Panel& panel, juce::Aud
     check (processor.shownPatch().wireCount == 3 && field.picked() == 2, "+ RAIL adds one and picks it");
     field.removePicked();
     check (processor.shownPatch().wireCount == 2 && field.picked() < 0, "and Delete takes it away");
+    {
+        const auto was = processor.library.lightTheme();
+        const auto before = processor.shownPatch();
+        auto* stripes = dynamic_cast<juce::Button*> (panel.getComponentAt (46, fd17::Panel::height - 30));
+        check (stripes != nullptr && stripes->getName() == "Theme", "the stripes are a button of their own");
+        if (stripes != nullptr)
+        {
+            stripes->onClick();
+            check (processor.library.lightTheme() != was && processor.shownPatch() == before, "and switch the theme, not the sound");
+            stripes->onClick();
+            check (processor.library.lightTheme() == was, "and back");
+        }
+    }
+    {
+        const auto before = processor.shownPatch();
+        for (auto* c : field.getChildren())
+            if (auto* dice = dynamic_cast<fd17::IconButton*> (c); dice != nullptr && dice->getTooltip() == "Randomise rails")
+                dice->onClick();
+        animate (host, panel, 2);
+        auto now = processor.shownPatch();
+        check (! (now == before), "the dice in the field rolls the rails");
+        now.wires = before.wires;
+        now.wireCount = before.wireCount;
+        now.number = before.number;
+        check (now == before, "and nothing else");
+        field.letGo();
+    }
 
     panel.keyPressed (juce::KeyPress ('h', juce::ModifierKeys(), 'h'));
     field.lockOn (1);

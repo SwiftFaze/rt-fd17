@@ -30,7 +30,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
                                                   AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return speedText (v); })));
     p.add (std::make_unique<AudioParameterChoice> (pid (id::quantize), "Quantize", gridNames, 5));
     p.add (std::make_unique<AudioParameterFloat> (pid (id::strength), "Strength", NormalisableRange<float> (0.0f, 1.0f), 1.0f, percent));
-    p.add (std::make_unique<AudioParameterChoice> (pid (id::length), "Length", lengthNames, 3));
+    p.add (std::make_unique<AudioParameterChoice> (pid (id::length), "Length", lengthNames, 9));
     p.add (std::make_unique<AudioParameterFloat> (pid (id::motion), "Motion", NormalisableRange<float> (0.0f, 1.0f), 0.0f, percent));
     p.add (std::make_unique<AudioParameterInt> (pid (id::velocityMin), "Velocity Min", 1, 127, 30));
     p.add (std::make_unique<AudioParameterInt> (pid (id::velocityMax), "Velocity Max", 1, 127, 120));
@@ -112,6 +112,7 @@ void saveLfo (juce::XmlElement& parent, const char* tag, const AxisLfo& lfo)
     e->setAttribute ("fm", lfo.fm);
     e->setAttribute ("am", lfo.am);
     e->setAttribute ("seed", lfo.seed);
+    e->setAttribute ("ownPaths", lfo.ownPaths);
 }
 
 float number (const juce::XmlElement& e, const char* name, float low, float high, float usual)
@@ -134,6 +135,7 @@ void loadLfo (const juce::XmlElement& parent, const char* tag, AxisLfo& lfo)
     lfo.fm = number (*e, "fm", 0.0f, 1.0f, 0.0f);
     lfo.am = number (*e, "am", 0.0f, 1.0f, 0.0f);
     lfo.seed = juce::jlimit (0, 9999, e->getIntAttribute ("seed"));
+    lfo.ownPaths = e->getBoolAttribute ("ownPaths", false); // from before there were any
 }
 }
 
@@ -262,19 +264,28 @@ std::unique_ptr<juce::XmlElement> toXml (const Sound& sound)
     {
         auto* e = xml->createNewChildElement ("Notes");
         for (size_t i = 0; i < noteIds.size(); ++i)
-            e->setAttribute (noteIds[i], sound.notes.value[i]);
+            if (sound.hasPlay || i <= (size_t) NoteControl::VelocityMax)
+                e->setAttribute (noteIds[i], sound.notes.value[i]);
+        if (sound.hasPlay)
+        {
+            e->setAttribute (id::free, sound.free);
+            e->setAttribute (id::run, sound.run);
+        }
     }
     return xml;
 }
 
 Sound soundFromXml (const juce::XmlElement& xml)
 {
-    Sound sound { patchFromXml (xml), {}, false };
+    Sound sound { patchFromXml (xml), {}, false, false, false, false };
     if (const auto* e = xml.getChildByName ("Notes"))
     {
         sound.hasNotes = true;
         for (size_t i = 0; i < noteIds.size(); ++i)
-            sound.notes.value[i] = number (*e, noteIds[i], 0.0f, 127.0f, sound.notes.value[i]); // the parameter does the rest
+            sound.notes.value[i] = number (*e, noteIds[i], -24.0f, 127.0f, sound.notes.value[i]); // the parameter does the rest
+        sound.hasPlay = e->hasAttribute (id::speed);
+        sound.free = e->getBoolAttribute (id::free);
+        sound.run = e->getBoolAttribute (id::run);
     }
     return sound;
 }
@@ -282,6 +293,7 @@ Sound soundFromXml (const juce::XmlElement& xml)
 std::unique_ptr<juce::XmlElement> toXml (const RollSettings& s)
 {
     auto xml = std::make_unique<juce::XmlElement> ("Random");
+    xml->setAttribute ("version", 2);
     const auto range = [&] (const char* name, const RollSettings::Range& r) { xml->setAttribute (name, juce::String (r.low) + " " + juce::String (r.high)); };
     const auto bits = [&] (const char* name, const auto& all)
     {
@@ -343,6 +355,14 @@ RollSettings rollSettingsFromXml (const juce::XmlElement* xml)
     often ("spin", s.spin);
     often ("chords", s.chords);
     often ("bass", s.bass);
+    if (xml->getIntAttribute ("version", 1) < 2) // what was never changed by hand follows the new defaults
+    {
+        const RollSettings usual;
+        if (s.bunches == Often::Always)
+            s.bunches = usual.bunches;
+        if (s.wires == RollSettings::Range { 2, 5 })
+            s.wires = usual.wires;
+    }
     return tidied (s);
 }
 

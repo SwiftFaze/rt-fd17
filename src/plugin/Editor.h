@@ -7,13 +7,14 @@
 namespace fd17
 {
 
-// The caution stripes at the foot of the obi. They crawl while the mouse is over it.
-class Chevrons : public juce::Component,
+// The caution stripes at the foot of the obi: the theme switch. They crawl while the mouse is over it.
+class Chevrons : public juce::Button,
                  private juce::Timer
 {
 public:
-    Chevrons() { setInterceptsMouseClicks (false, false); }
-    void paint (juce::Graphics&) override;
+    Chevrons();
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+    void mouseEnter (const juce::MouseEvent&) override;
     void crawl() { startTimerHz (60); }
 
 private:
@@ -21,7 +22,7 @@ private:
     float offset = 0.0f, speed = 0.0f;
 };
 
-// The red spine down the left side. All of it is the Random button. Held down it turns
+// The red spine down the left side. All of it but the stripes is the Random button. Held down it turns
 // ink with red letters. After a roll, RANDOM spins like a slot reel and its letters land
 // one by one, from R to M.
 class Obi : public juce::Button
@@ -32,6 +33,7 @@ public:
     void resized() override;
     void mouseEnter (const juce::MouseEvent&) override;
     void setRoll (double elapsedMs); // since the roll; past the end, at rest
+    std::function<void()> onStripes;
 
 private:
     double roll = 1.0e9;

@@ -93,7 +93,7 @@ spacing:
 
 **Creative North Star: "Lock on".**
 
-RT-FD17 is RT-TOIL's sibling: the same red strip down the left edge that is the Random button, the same two typefaces, the same square corners. Where RT-TOIL is a printed cover, RT-FD17 is a targeting display: thin lines on green-black, a wireframe box seen at an angle, and a reticle that closes on whatever you click.
+RT-FD17 is RT-TOIL's sibling: the same red strip down the left edge that is the Random button, with stripes at its foot that switch the theme, the same two typefaces, the same square corners. Where RT-TOIL is a printed cover, RT-FD17 is a targeting display: thin lines on green-black, a wireframe box seen at an angle, and a reticle that closes on whatever you click.
 
 The code is a copy of RT-TOIL's, not shared: a fix to a control has to be made in both.
 

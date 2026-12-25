@@ -668,6 +668,19 @@ void checkField (Host& host, Processor& processor, fd17::Panel& panel, juce::Aud
     field.removePicked();
     check (processor.shownPatch().wireCount == 2 && field.picked() < 0, "and Delete takes it away");
     {
+        const auto was = processor.library.lightTheme();
+        const auto before = processor.shownPatch();
+        auto* stripes = dynamic_cast<juce::Button*> (panel.getComponentAt (46, fd17::Panel::height - 30));
+        check (stripes != nullptr && stripes->getName() == "Theme", "the stripes are a button of their own");
+        if (stripes != nullptr)
+        {
+            stripes->onClick();
+            check (processor.library.lightTheme() != was && processor.shownPatch() == before, "and switch the theme, not the sound");
+            stripes->onClick();
+            check (processor.library.lightTheme() == was, "and back");
+        }
+    }
+    {
         const auto before = processor.shownPatch();
         for (auto* c : field.getChildren())
             if (auto* dice = dynamic_cast<fd17::IconButton*> (c); dice != nullptr && dice->getTooltip() == "Randomise rails")

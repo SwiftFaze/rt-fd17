@@ -288,11 +288,13 @@ void DockedBox::paintFrame (juce::Graphics& g, const juce::String& title, const 
 }
 
 NodeBox::NodeBox (Processor& p, Field& f)
-    : DockedBox (f), processor (p), pitch ("Pitch", true), mute ("Mute", "Moves, but plays nothing"), section (p, Section::Notes, "notes"),
+    : DockedBox (f), processor (p), before (Icon::Back, "Previous node"), after (Icon::Forward, "Next node"), pitch ("Pitch", true), mute ("Mute", "Moves, but plays nothing"), section (p, Section::Notes, "notes"),
       grid (p, id::quantize, "Grid"), pull (p, id::strength, "Pull"), length (p, id::length, "Length"), bySpeed (p, id::motion, "By speed"),
       velocity ("Velocity", 1, 127),
       velocityMin (*p.parameters().getParameter (id::velocityMin), [] (float) {}), velocityMax (*p.parameters().getParameter (id::velocityMax), [] (float) {})
 {
+    before.onClick = [this] { step (-1); };
+    after.onClick = [this] { step (1); };
     pitch.setTooltip ("In steps of the scale");
     pitch.bipolar = true;
     pitch.setRange (-highestStep (0), highestStep (0), 1);
@@ -333,8 +335,15 @@ NodeBox::NodeBox (Processor& p, Field& f)
         velocityMin.endGesture();
         velocityMax.endGesture();
     };
-    for (auto* c : std::initializer_list<juce::Component*> { &pitch, &mute, &section.dice, &section.lock, &grid, &pull, &length, &bySpeed, &velocity })
+    for (auto* c : std::initializer_list<juce::Component*> { &before, &after, &pitch, &mute, &section.dice, &section.lock, &grid, &pull, &length, &bySpeed, &velocity })
         addAndMakeVisible (c);
+}
+
+void NodeBox::step (int by)
+{
+    const auto count = processor.shownPatch().nodeCount;
+    if (const auto n = field.target(); n >= 0)
+        field.lockOn ((n + by + count) % count);
 }
 
 void NodeBox::refresh (const Patch& p, const NoteControls& notes, int transposedTo)
@@ -375,6 +384,8 @@ void NodeBox::paint (juce::Graphics& g)
 void NodeBox::resized()
 {
     DockedBox::resized();
+    before.setBounds (getWidth() - 72, 4, 20, 20);
+    after.setBounds (getWidth() - 50, 4, 20, 20);
     pitch.setBounds (8, 144, 162, 22);
     mute.setBounds (178, 144, 62, 22);
     section.dice.setBounds (getWidth() - 50, 174, 20, 20);

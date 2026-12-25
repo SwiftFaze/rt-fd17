@@ -26,7 +26,8 @@ field, and Escape brings the rest back.
 **Locking on.** Click a node, in the field or by its note in PITCH, and a reticle follows it. Its
 box has its pitch and mute, and what all notes share: Grid and Pull bring them to the
 beat, Length is a note value, By Speed makes faster nodes play shorter notes, and Velocity is a
-range from quiet to loud. Escape lets go.
+range from quiet to loud. The arrows go to the
+next node and the one before. Escape lets go.
 
 **Rails.** **+ Rail** adds one, up to eight. Click one to open its box and get
 its two handles: drag those to widen it, or its middle to move it. The wider it is, the longer

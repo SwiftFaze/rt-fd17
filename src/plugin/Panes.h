@@ -98,9 +98,11 @@ public:
     void resized() override;
 
 private:
+    void step (int by); // to the node before or after, and round
     Processor& processor;
     Patch shown;
     int transposed = -1;
+    IconButton before, after;
     Cell pitch;
     OutlineButton mute;
     SectionButtons section;

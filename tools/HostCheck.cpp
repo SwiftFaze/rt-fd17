@@ -612,6 +612,24 @@ void checkField (Host& host, Processor& processor, fd17::Panel& panel, juce::Aud
     field.setOpacity (1.0f);
     check (processor.library.railOpacity() == 1.0f, "the opacity is kept");
 
+    {
+        const auto count = processor.shownPatch().nodeCount;
+        const auto press = [&] (const char* tip)
+        {
+            panel.refresh();
+            for (auto* box : panel.getChildren())
+                for (auto* c : box->getChildren())
+                    if (auto* b = dynamic_cast<fd17::IconButton*> (c); b != nullptr && box->isVisible() && b->getTooltip() == tip)
+                        b->onClick();
+        };
+        field.lockOn (count - 1);
+        press ("Next node");
+        const auto next = field.target();
+        press ("Previous node");
+        const auto back = field.target();
+        press ("Previous node");
+        check (next == 0 && back == count - 1 && field.target() == juce::jmax (0, count - 2), "the arrows in a node's box go to the next one and back, and round");
+    }
     field.lockOn (7);
     animate (host, panel, 8);
     screenshot (editor, folder.getChildFile ("ui-seeking.png"));

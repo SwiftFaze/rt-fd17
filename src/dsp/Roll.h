@@ -20,7 +20,7 @@ struct Locks // what Random leaves alone, by Section
     bool operator[] (Section s) const { return on[(size_t) s]; }
 };
 
-struct Density { int least = 4, most = 32; }; // notes a bar
+struct Density { int least = 2, most = 8; }; // notes a bar
 inline constexpr int highestDensity = 64;
 
 // How Random goes about it: the settings page.
@@ -46,10 +46,10 @@ struct RollSettings
         int low, high;
         bool operator== (const Range& o) const { return low == o.low && high == o.high; }
     };
-    Range nodes { 4, 12 }, wires { 2, 5 };
+    Range nodes { 4, 12 }, wires { 1, 4 };
     std::array<bool, 3> waves { true, true, true };            // by Wave
     int bend = 1;                                              // Surge and Swell: less, normal, more
-    Often spin = Often::Sometimes, bunches = Often::Always;
+    Often spin = Often::Sometimes, bunches = Often::Never;
     int railWidth = 1;                                         // of the melody's: narrow, mixed, wide
     Range octaves { -2, 2 };                                   // of the node pitches, from the root
     Often chords = Often::Never, bass = Often::Sometimes;      // rails of their own
@@ -78,7 +78,7 @@ RollSettings tidied (RollSettings); // anything out of range brought back into i
 enum class NoteControl { Quantize, Strength, Length, Motion, VelocityMin, VelocityMax };
 struct NoteControls
 {
-    std::array<float, 6> value { 5.0f, 1.0f, 3.0f, 0.0f, 30.0f, 120.0f };
+    std::array<float, 6> value { 5.0f, 1.0f, 9.0f, 0.0f, 30.0f, 120.0f };
     float operator[] (NoteControl c) const { return value[(size_t) c]; }
     float& operator[] (NoteControl c) { return value[(size_t) c]; }
     bool operator== (const NoteControls& o) const // hosts round

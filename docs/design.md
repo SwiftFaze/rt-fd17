@@ -23,16 +23,16 @@ to change.
 | Freq changes | Nodes carry on from where they are, and line up with the song again when playback starts or loops |
 | Rails | Up to 8, upright or level, from edge to edge, each with a width. A note starts when a node enters and lets go when it leaves. Where it enters sets the velocity |
 | Parts | Each rail plays Melody (the node's note), Chord or Bass |
-| Bunches | 1 to 6 nodes travel together and strike a rail as a loose chord. Solo nodes stay apart, for the melody. What Random uses by default |
+| Bunches | 1 to 6 nodes travel together and strike a rail as a loose chord. Solo nodes stay apart, for the melody. Off by default: Random uses them when told to |
 | Chords | Built on the pitch of the node that enters the chord rail, or from a progression of 1 to 8 steps. Each lasts 1/2 to 4 bars. Chord and bass rails play on the strikes and hold |
 | Rail settings | Part, Pitch (-24 to +24 semitones, snapped to the scale), Width, Chance, Ring (x1/4 to x4), Plays From (both ways or one way) |
 | Pitch | A line per node in scale steps, ±2 octaves around the root. About 12 scales, minor pentatonic by default |
 | MIDI in | Transposes, latched and exact. Never rolls |
-| Notes | Grid 1/4 to 1/32 and triplets, or off, with Pull. Default 1/16 at 100%. Length with By Speed (0 by default). Velocity as a range. Live still lists them as Quantize, Strength, Length, Motion, Velocity Min and Max |
+| Notes | Grid 1/4 to 1/32 and triplets, or off, with Pull. Default 1/16 at 100%. Length, 2 beats by default, with By Speed (0 by default). Velocity as a range. Live still lists them as Quantize, Strength, Length, Motion, Velocity Min and Max |
 | Random | Rolls everything that isn't locked: motion, rails, pitches, chords, NOTES, scale and root. No templates. The rails of one roll mostly lie the same way |
 | Random settings | A page behind the gear, with every control and whether Random changes it. Saved with the project; a new copy starts with the last ones set |
 | Sections | MOTION, RAILS, PITCH, NOTES and CHORDS, each with a dice and a lock. Scale and root have their own locks, on by default, which PITCH's dice respects too |
-| Density | A range in melody notes per bar, 4 to 32 by default. Every roll lands inside it. Set behind the gear |
+| Density | A range in melody notes per bar, 2 to 8 by default. Every roll lands inside it. Set behind the gear |
 | Landing | Now, Beat or Bar. Now by default. Set behind the gear |
 | History | The last 10 minutes, saved with the project. Select and drag out as `.mid` |
 | Host parameters | Random, Run, Transpose, Speed, Quantize, Strength, Length, Motion, Velocity Min, Velocity Max, Free. Nothing else |
@@ -60,13 +60,17 @@ to change.
   rolls them. An automated roll can't set parameters, so its NOTES play over them. One that is
   then changed goes its own way. †
 - **Random motion comes from the song position**, like everything else, so a render repeats.
-  The random wave is one path all nodes follow; Surge and Swell differ from node to node. Surge never
+  The random wave, Surge and Swell differ from node to node. Surge never
   takes a node more than a cycle from where it would be. †
 - **Free is the exception:** what plays depends on what played before. Rolling, or switching it
   off, lines the nodes up with the song again. †
 - **Chords wait for their line.** A hit on a chord or bass rail plays on the next strike, so
   they land on the beat. With no hit since the last one, that strike rests. Playback, a jump
   or a new sound always opens with the chord, held to the next strike. †
+- **Nodes go their own ways.** On the random wave each has its own path. For fewer notes Random takes away
+  rails, then plays them from one side, then takes away nodes, and only then slows them down. Rob compared
+  exports: NOD-E's harmony is long single notes that overlap, about 3.5 a bar and hardly ever struck
+  together. Sounds saved before 2026-12-25 keep the path they shared.
 - **Bunches** follow their first node along the same way, up to about a tenth of a beat apart,
   and share its Phase, Vary, Surge and Swell. The first to reach a rail sets how far the whole
   bunch waits for the grid. Rob asked for NOD-E's chords, which come from single notes landing

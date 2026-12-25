@@ -30,11 +30,12 @@ struct AxisLfo
     float freq = 0.5f, phase = 0.5f, variation = 0.0f, amp = 0.9f;
     float fm = 0.0f, am = 0.0f; // Surge and Swell: how far chance bends each node's speed and swing
     int seed = 0;               // which chance
+    bool ownPaths = true;       // of the random wave: one for each node. Older sounds share one, a phase apart
 
     bool operator== (const AxisLfo& o) const
     {
         return wave == o.wave && sync == o.sync && freq == o.freq && phase == o.phase && variation == o.variation && amp == o.amp
-            && fm == o.fm && am == o.am && seed == o.seed;
+            && fm == o.fm && am == o.am && seed == o.seed && ownPaths == o.ownPaths;
     }
 };
 

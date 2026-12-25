@@ -661,9 +661,12 @@ void Processor::setStateInformation (const void* data, int size)
     lockBits = (xml->getIntAttribute ("locks") & ((1 << numDice) - 1))
              | (xml->getBoolAttribute ("scaleLocked", true) ? 1 << (int) Section::Scale : 0) // before these locks, Random left both alone
              | (xml->getBoolAttribute ("rootLocked", true) ? 1 << (int) Section::Root : 0);
-    setDensity ({ xml->getIntAttribute ("least", Density {}.least), xml->getIntAttribute ("most", Density {}.most) });
+    const auto* rolls = xml->getChildByName ("Random");
+    const Density saved { xml->getIntAttribute ("least", Density {}.least), xml->getIntAttribute ("most", Density {}.most) };
+    const auto isOldDefault = saved.least == 4 && saved.most == 32 && (rolls == nullptr || rolls->getIntAttribute ("version", 1) < 2);
+    setDensity (isOldDefault ? Density {} : saved);
     landingWhen = juce::jlimit (0, 2, xml->getIntAttribute ("landing"));
-    if (const auto* rolls = xml->getChildByName ("Random"))
+    if (rolls != nullptr)
     {
         const auto settings = rollSettingsFromXml (rolls);
         const juce::SpinLock::ScopedLockType lock (rollingLock);

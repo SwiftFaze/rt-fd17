@@ -36,7 +36,8 @@ both sides or one. The dice beside **+ Rail** rolls only the rails and keeps eve
 them from Random. The corner button turns it upright or level, and Delete removes it. Wires in
 projects from before rails still play as they did, and that button makes a rail of one.
 
-**Bunches.** Bunch sets how many nodes travel together, one just behind the other. They reach a
+**Bunches.** Nodes go their own ways, and long notes that overlap make the harmony. For struck
+chords, Bunch sets how many nodes travel together, one just behind the other. They reach a
 rail almost at once, so single notes make a chord. Loose is how far apart they strike, and
 Grid moves the whole chord, never the notes in it. The first few nodes, set by Solo, stay
 on their own for the melody. Lift takes those up in octaves.

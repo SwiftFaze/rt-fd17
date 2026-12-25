@@ -295,7 +295,7 @@ void checkRolls (const juce::File& scratch)
         host.play (40);
     }
     const auto bars = host.now / (samplesPerStep * 16.0);
-    check (host.count (true) > 4 * bars && host.count (true) < 32 * bars, "40 rolls played " + juce::String (host.count (true) / bars, 1) + " notes a bar, inside the density range");
+    check (host.count (true) > 2 * bars && host.count (true) < 12 * bars, "40 rolls played " + juce::String (host.count (true) / bars, 1) + " notes a bar, inside the density range");
     for (int i = 0; i < 39; ++i)
         processor.goBack();
     check (processor.shownPatch() == rolled.front() && processor.canGoBack(), "Back goes through them");
@@ -430,7 +430,7 @@ void checkRolls (const juce::File& scratch)
             }
             notes = h.notes();
             rolledNotes = ! (p.shownNotes() == NoteControls {});
-            const auto parameterUntouched = p.parameters().getRawParameterValue (id::velocityMin)->load() == 30.0f && p.parameters().getRawParameterValue (id::length)->load() == 3.0f;
+            const auto parameterUntouched = p.parameters().getRawParameterValue (id::velocityMin)->load() == 30.0f && p.parameters().getRawParameterValue (id::length)->load() == NoteControls {}[NoteControl::Length];
             check (parameterUntouched, "it leaves the host's parameters alone");
             if (&notes == &renders[1])
             {
@@ -463,6 +463,18 @@ void checkRolls (const juce::File& scratch)
     check (reopened.shownPatch() == processor.shownPatch() && reopened.locks().on == processor.locks().on
                && reopened.density().least == 7 && reopened.density().most == 21 && reopened.landing() == Landing::Beat,
            "the sound, locks, density and landing are saved");
+
+    // A project from before nodes had paths of their own.
+    {
+        auto xml = juce::parseXML (toXml (processor.shownPatch())->toString().replace ("ownPaths=\"1\"", ""));
+        const auto old = patchFromXml (*xml);
+        check (! old.x.ownPaths && ! old.y.ownPaths, "nodes in an older sound still share a path");
+        const auto settings = [] (const char* text) { return rollSettingsFromXml (juce::parseXML (text).get()); };
+        const auto usual = settings ("<Random bunches=\"always\" wires=\"2 5\" spin=\"never\"/>"), chosen = settings ("<Random bunches=\"sometimes\" wires=\"3 6\"/>"),
+                   kept = settings ("<Random version=\"2\" bunches=\"always\" wires=\"2 5\"/>");
+        check (usual.bunches == Often::Never && usual.wires == RollSettings {}.wires && usual.spin == Often::Never && chosen.bunches == Often::Sometimes && chosen.wires.high == 6
+                   && kept.bunches == Often::Always && kept.wires.high == 5, "old defaults of Random become the new ones, and choices stay");
+    }
 }
 
 // What was played is what comes out as a clip.

@@ -32,7 +32,8 @@ range from quiet to loud. Escape lets go.
 its two handles: drag those to widen it, or its middle to move it. The wider it is, the longer
 a note holds. Pitch is added to every note played on it, Chance sets how often it answers,
 Ring how long its notes last after the node has left, and Plays From whether it listens to
-both sides or one. The corner button turns it upright or level, and Delete removes it. Wires in
+both sides or one. The dice beside **+ Rail** rolls only the rails and keeps everything else, and the lock keeps
+them from Random. The corner button turns it upright or level, and Delete removes it. Wires in
 projects from before rails still play as they did, and that button makes a rail of one.
 
 **Bunches.** Bunch sets how many nodes travel together, one just behind the other. They reach a

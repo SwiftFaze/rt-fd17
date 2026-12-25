@@ -27,6 +27,7 @@ public:
     void letGo();
     void removePicked();
     void addRail(); // in the widest gap
+    void refreshButtons() { rails.refresh(); }
     void setLitNode (int); // its line is under the mouse; -1 for none
     int hoveredNode() const { return under.kind == Kind::Node ? under.index : -1; }
     bool isSounding (int node) const { return soundingOn (node) != nullptr; }
@@ -150,6 +151,7 @@ private:
 
     Segments view;
     OutlineButton add, showUi;
+    SectionButtons rails; // Random for the rails alone
     Dial opacityDial;
     juce::VBlankAttachment frames;
     double lastFrame = 0.0;

@@ -655,6 +655,20 @@ void checkField (Host& host, Processor& processor, fd17::Panel& panel, juce::Aud
     check (processor.shownPatch().wireCount == 3 && field.picked() == 2, "+ RAIL adds one and picks it");
     field.removePicked();
     check (processor.shownPatch().wireCount == 2 && field.picked() < 0, "and Delete takes it away");
+    {
+        const auto before = processor.shownPatch();
+        for (auto* c : field.getChildren())
+            if (auto* dice = dynamic_cast<fd17::IconButton*> (c); dice != nullptr && dice->getTooltip() == "Randomise rails")
+                dice->onClick();
+        animate (host, panel, 2);
+        auto now = processor.shownPatch();
+        check (! (now == before), "the dice in the field rolls the rails");
+        now.wires = before.wires;
+        now.wireCount = before.wireCount;
+        now.number = before.number;
+        check (now == before, "and nothing else");
+        field.letGo();
+    }
 
     panel.keyPressed (juce::KeyPress ('h', juce::ModifierKeys(), 'h'));
     field.lockOn (1);

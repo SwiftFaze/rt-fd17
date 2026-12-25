@@ -230,6 +230,7 @@ void Panel::refresh()
     forward.setEnabled (processor.canGoForward());
     star.setIcon (shownIsFavourite ? Icon::StarFilled : Icon::Star);
     star.setTooltip (shownIsFavourite ? "Remove from favourites (F)" : "Add to favourites (F)");
+    field.refreshButtons();
     history.refresh();
     dragOut.refresh();
     motion.refresh();

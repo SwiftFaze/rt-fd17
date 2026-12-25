@@ -588,7 +588,7 @@ Patch rollSection (int number, const Patch& base, Section section, const Locks& 
     return makeRoll (number, from, others, density, settings);
 }
 
-NoteControls rollNotes (int number, const NoteControls& base, const RollSettings& settings)
+NoteControls rollNotes (int number, const NoteControls& base, const RollSettings& settings, const Locks& locks)
 {
     Rng r (hashOf ((uint64_t) number, 2, 0x9179));
     NoteControls c;
@@ -600,9 +600,13 @@ NoteControls rollNotes (int number, const NoteControls& base, const RollSettings
     const auto low = r.range (15, 75);
     c[NoteControl::VelocityMin] = (float) low;
     c[NoteControl::VelocityMax] = (float) r.range (std::min (120, low + 25), 127);
-    for (size_t i = 0; i < c.value.size(); ++i)
-        if (! settings.changes[(size_t) Item::Quantize + i])
+    c[NoteControl::Speed] = -2.0f * r.uniform(); // a quarter to full
+    for (size_t i = 0; i <= (size_t) NoteControl::VelocityMax; ++i)
+        if (locks[Section::Notes] || ! settings.changes[(size_t) Item::Quantize + i])
             c.value[i] = base.value[i];
+    if (locks[Section::Motion] || ! settings[Item::Speed])
+        c[NoteControl::Speed] = base[NoteControl::Speed];
+    c[NoteControl::Transpose] = base[NoteControl::Transpose];
     return c;
 }
 

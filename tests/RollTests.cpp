@@ -485,7 +485,7 @@ TEST (items, "Random leaves alone each thing it's told to, and only that")
     from.harmony.fromNodes = false;
     from.harmony.lift = 0;
     from.spin = 11;
-    const NoteControls odd { { 1.0f, 0.123f, 0.0f, 0.456f, 3.0f, 5.0f } };
+    const NoteControls odd { { 1.0f, 0.123f, 0.0f, 0.456f, 3.0f, 5.0f, -0.789f, 7.0f } };
     for (int i = 0; i < numItems; ++i)
     {
         RollSettings only, without; // the one thing, and everything but
@@ -502,9 +502,9 @@ TEST (items, "Random leaves alone each thing it's told to, and only that")
             for (int other = 0; other < numItems; ++other)
                 CHECK (other == i || same ((Item) other, a, from));
             const auto x = rollNotes (n, odd, only), y = rollNotes (n, odd, without);
-            for (int c = 0; c < 6; ++c)
+            for (int c = 0; c < numNoteControls; ++c)
             {
-                const auto isThis = c + (int) Item::Quantize == i;
+                const auto isThis = c <= (int) NoteControl::VelocityMax ? c + (int) Item::Quantize == i : c == (int) NoteControl::Speed && i == (int) Item::Speed;
                 CHECK ((isThis ? y : x).value[(size_t) c] == odd.value[(size_t) c]);
                 changed = changed || (isThis && x.value[(size_t) c] != odd.value[(size_t) c]);
             }

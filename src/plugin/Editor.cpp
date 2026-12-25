@@ -181,6 +181,7 @@ Panel::Panel (Processor& p)
     forward.onClick = [this] { processor.goForward(); };
     star.onClick = [this]
     {
+        shown = processor.shownSound();
         processor.library.toggleFavourite (shown);
         shownIsFavourite = processor.library.isFavourite (shown);
     };
@@ -233,7 +234,7 @@ void Panel::refresh()
     if (rollQueued && ! processor.isLanding())
         startRoll();
     const auto patch = processor.shownPatch();
-    if (const Sound now { patch, processor.shownNotes() }; ! (now == shown))
+    if (const auto now = processor.shownSound(); ! (now == shown))
     {
         if (patch.number != shown.patch.number)
         {
@@ -264,6 +265,7 @@ void Panel::refresh()
         d->refresh (patch);
     for (auto* d : { &solo, &loose })
         d->setUsable (patch.bunch > 1);
+    speed.show (shown.notes[NoteControl::Speed]);
     settingsPage.refresh();
     chords.refresh (patch, transposed >= 0 ? transposed : patch.root);
 }

@@ -56,6 +56,9 @@ to change.
   nothing on the way. †
 - **Muted nodes** keep moving, dimmed, and pluck nothing. †
 - **Sync stays as set.** Random rolls speeds, not the Sync switches. †
+- **A favourite is the full state**: Speed, Transpose, Free and Run as well. Back undoes them,
+  but one set by hand since stays for every sound (not Speed, which belongs to its sound).
+  Random rolls Speed only if asked, and the density range is then for full speed.
 - **NOTES are host parameters**, but Back, Reset and favourites carry them too, since Random
   rolls them. An automated roll can't set parameters, so its NOTES play over them. One that is
   then changed goes its own way. †

@@ -23,7 +23,7 @@ public:
     //== The sound. Message thread.
     Patch shownPatch() const; // what is playing now, which automation may have rolled
     NoteControls shownNotes() const; // the same for the NOTES controls
-    Sound shownSound() const { return { shownPatch(), shownNotes() }; }
+    Sound shownSound() const { return { shownPatch(), shownNotes(), true, free->load() > 0.5f, runs->load() > 0.5f }; }
     void edit (const std::function<void (Patch&)>&); // a change by hand. Keeps an automated roll
 
     void roll();
@@ -104,6 +104,8 @@ private:
     void remember (const Sound&);
     void travel (int steps);
     void setNotes (const NoteControls&);
+    void setParameter (const char* parameter, float value);
+    void leave(); // the sound being shown, before going to another
     void switchTo (const Sound&);
     void projectChanged();
     void timerCallback() override { collectHistory(); }
@@ -132,8 +134,8 @@ private:
     void publish();
 
     juce::AudioProcessorValueTreeState state;
-    std::atomic<float>*random, *runs, *transpose, *speed, *free;
-    std::array<std::atomic<float>*, 6> noteParameters; // by NoteControl
+    std::atomic<float>*random, *runs, *free;
+    std::array<std::atomic<float>*, numNoteControls> noteParameters; // by NoteControl
 
     mutable juce::SpinLock editedLock;
     Patch edited = startingPatch();
@@ -165,7 +167,7 @@ private:
     {
         bool on = false;
         NoteControls rolled, from;
-        std::array<bool, 6> taken {};
+        std::array<bool, numNoteControls> taken {};
     };
     NotesOver notesOver, notesArriving;
     NoteControls lastNotes; // a roll that waits for its bar has set the parameters already: these play until then
@@ -187,7 +189,7 @@ private:
     // What the audio thread rolled, for the window.
     mutable juce::SpinLock overlayLock;
     Patch overlayShown;
-    std::array<std::atomic<float>, 6> overlayNotesShown {};
+    std::array<std::atomic<float>, numNoteControls> overlayNotesShown {};
     std::atomic<bool> overlayIsShown { false };
 
     // Message thread only.

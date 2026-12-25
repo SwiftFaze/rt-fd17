@@ -391,6 +391,45 @@ void checkRolls (const juce::File& scratch)
     processor.library.toggleFavourite (processor.shownSound());
     check (! processor.library.isFavourite (processor.shownSound()), "and can be taken out again");
 
+    // A favourite brings back all of it, and Back undoes all of it.
+    {
+        Processor p (scratch);
+        Host h (p, 512);
+        const auto set = [&] (const char* name, float v) { auto* q = p.parameters().getParameter (name); q->setValueNotifyingHost (q->convertTo0to1 (v)); };
+        const auto at = [&] (const char* name) { return p.parameters().getRawParameterValue (name)->load(); };
+        const auto all = [&] (float speed, float transpose, float free, float run) { return std::abs (at (id::speed) - speed) < 0.001f && at (id::transpose) == transpose && at (id::free) == free && at (id::run) == run; };
+        p.roll();
+        set (id::speed, -2.0f);
+        set (id::transpose, 5.0f);
+        set (id::free, 1.0f);
+        set (id::run, 1.0f);
+        const auto kept = soundFromXml (*toXml (p.shownSound()));
+        p.roll();
+        check (all (-2.0f, 5.0f, 1.0f, 1.0f), "a roll leaves Speed, Transpose, Free and Run alone");
+        set (id::speed, 0.0f);
+        set (id::transpose, -3.0f);
+        set (id::free, 0.0f);
+        set (id::run, 0.0f);
+        const auto other = p.shownSound();
+        p.recall (kept);
+        h.play (2);
+        check (p.shownSound() == kept && all (-2.0f, 5.0f, 1.0f, 1.0f), "a favourite brings back Speed, Transpose, Free and Run");
+        p.goBack();
+        check (p.shownSound() == other && all (0.0f, -3.0f, 0.0f, 0.0f), "and Back undoes all of it");
+        p.goBack();
+        check (all (-2.0f, -3.0f, 0.0f, 0.0f), "an earlier sound has its own Speed, and Transpose, Free and Run as last set by hand");
+        auto old = toXml (kept);
+        for (const auto* name : { id::speed, id::transpose, id::free, id::run })
+            old->getChildByName ("Notes")->removeAttribute (name);
+        const auto older = soundFromXml (*old);
+        p.recall (older);
+        check (! older.hasPlay && p.shownPatch() == kept.patch && all (-2.0f, -3.0f, 0.0f, 0.0f), "a favourite from before that leaves them as they are");
+        p.reset();
+        check (all (0.0f, -3.0f, 0.0f, 0.0f), "Reset puts Speed back, and leaves the rest");
+        auto settings = p.rollSettings();
+        check (! settings[Item::Speed], "Random leaves Speed alone at first");
+    }
+
     // Landing on the bar: the old sound plays until then.
     {
         Processor p (scratch), other (scratch);

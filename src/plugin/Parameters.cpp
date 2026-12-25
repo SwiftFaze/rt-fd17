@@ -264,19 +264,28 @@ std::unique_ptr<juce::XmlElement> toXml (const Sound& sound)
     {
         auto* e = xml->createNewChildElement ("Notes");
         for (size_t i = 0; i < noteIds.size(); ++i)
-            e->setAttribute (noteIds[i], sound.notes.value[i]);
+            if (sound.hasPlay || i <= (size_t) NoteControl::VelocityMax)
+                e->setAttribute (noteIds[i], sound.notes.value[i]);
+        if (sound.hasPlay)
+        {
+            e->setAttribute (id::free, sound.free);
+            e->setAttribute (id::run, sound.run);
+        }
     }
     return xml;
 }
 
 Sound soundFromXml (const juce::XmlElement& xml)
 {
-    Sound sound { patchFromXml (xml), {}, false };
+    Sound sound { patchFromXml (xml), {}, false, false, false, false };
     if (const auto* e = xml.getChildByName ("Notes"))
     {
         sound.hasNotes = true;
         for (size_t i = 0; i < noteIds.size(); ++i)
-            sound.notes.value[i] = number (*e, noteIds[i], 0.0f, 127.0f, sound.notes.value[i]); // the parameter does the rest
+            sound.notes.value[i] = number (*e, noteIds[i], -24.0f, 127.0f, sound.notes.value[i]); // the parameter does the rest
+        sound.hasPlay = e->hasAttribute (id::speed);
+        sound.free = e->getBoolAttribute (id::free);
+        sound.run = e->getBoolAttribute (id::run);
     }
     return sound;
 }

@@ -65,7 +65,7 @@ lands right away or on the next beat or bar, and what it draws from. It also lis
 control: lit ones Random changes, and a click makes it leave one alone. Each
 section has a dice for itself and a lock that keeps Random away. The scale and the root have
 locks of their own, on to begin with: open them and Random, or the dice in PITCH, changes the
-key too. Left and right arrows go back and forward, `F` keeps a favourite, and the circular
+key too. Left and right arrows go back and forward, `F` keeps a favourite with everything as it is, and the circular
 arrow starts over.
 
 **Automation.** Automate **Random** to roll from the song. The same place in the song always
